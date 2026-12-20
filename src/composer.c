@@ -1,0 +1,195 @@
+#include <assert.h>
+#include <string.h>
+#include "composer.h"
+#include "kana.h"
+#include "romaji_table.h"
+
+void
+composer_clear(struct composer *c)
+{
+	c->len = 0;
+	c->cursor = 0;
+	c->pending[0] = '\0';
+}
+
+bool
+composer_is_empty(const struct composer *c)
+{
+	return c->len == 0 && c->pending[0] == '\0';
+}
+
+/* Inserts text at the cursor, one chunk per character. raw goes to the first one. */
+static void
+insert(struct composer *c, const char *text, const char *raw)
+{
+	char fullwidth[64];
+	to_fullwidth(fullwidth, sizeof(fullwidth), text);
+	const char *p = fullwidth;
+	while (*p && c->len < COMPOSER_MAX) {
+		const char *start = p;
+		utf8_next(&p);
+		struct chunk chunk = {0};
+		memcpy(chunk.kana, start, p - start);
+		assert(strlen(raw) < sizeof(chunk.raw));
+		strcpy(chunk.raw, raw);
+		raw = "";
+
+		memmove(&c->chunks[c->cursor + 1], &c->chunks[c->cursor],
+			(c->len - c->cursor) * sizeof(c->chunks[0]));
+		c->chunks[c->cursor++] = chunk;
+		c->len++;
+	}
+}
+
+static const struct romaji_rule *
+find_rule(const char *input)
+{
+	for (int i = 0; i < romaji_table_len; i++) {
+		if (!strcmp(romaji_table[i].input, input)) {
+			return &romaji_table[i];
+		}
+	}
+	return NULL;
+}
+
+/* Whether some rule's input is longer than and starts with input */
+static bool
+has_longer_rule(const char *input)
+{
+	size_t len = strlen(input);
+	for (int i = 0; i < romaji_table_len; i++) {
+		const char *s = romaji_table[i].input;
+		if (strlen(s) > len && !strncmp(s, input, len)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Inserts the output of the rule, which leaves its pending input */
+static void
+apply_rule(struct composer *c, const struct romaji_rule *rule, const char *input)
+{
+	/* The pending input is typed again later, so exclude it from raw */
+	char raw[sizeof(c->pending)];
+	size_t raw_len = strlen(input) - strlen(rule->pending);
+	assert(!strcmp(input + raw_len, rule->pending));
+	memcpy(raw, input, raw_len);
+	raw[raw_len] = '\0';
+	insert(c, rule->output, raw);
+	strcpy(c->pending, rule->pending);
+}
+
+void
+composer_flush(struct composer *c)
+{
+	while (c->pending[0] != '\0') {
+		const struct romaji_rule *rule = find_rule(c->pending);
+		if (rule) {
+			char input[sizeof(c->pending)];
+			strcpy(input, c->pending);
+			apply_rule(c, rule, input);
+		} else {
+			insert(c, c->pending, c->pending);
+			c->pending[0] = '\0';
+		}
+	}
+}
+
+void
+composer_input(struct composer *c, char ch)
+{
+	char input[sizeof(c->pending)];
+	assert(strlen(c->pending) + 1 < sizeof(input));
+	strcpy(input, c->pending);
+	strncat(input, &ch, 1);
+
+	if (has_longer_rule(input)) {
+		strcpy(c->pending, input);
+		return;
+	}
+	const struct romaji_rule *rule = find_rule(input);
+	if (rule) {
+		apply_rule(c, rule, input);
+		return;
+	}
+	if (c->pending[0] != '\0') {
+		composer_flush(c);
+		composer_input(c, ch);
+		return;
+	}
+	insert(c, input, input);
+}
+
+void
+composer_backspace(struct composer *c)
+{
+	size_t pending_len = strlen(c->pending);
+	if (pending_len > 0) {
+		c->pending[pending_len - 1] = '\0';
+	} else if (c->cursor > 0) {
+		c->cursor--;
+		composer_delete(c);
+	}
+}
+
+void
+composer_delete(struct composer *c)
+{
+	composer_flush(c);
+	if (c->cursor < c->len) {
+		memmove(&c->chunks[c->cursor], &c->chunks[c->cursor + 1],
+			(c->len - c->cursor - 1) * sizeof(c->chunks[0]));
+		c->len--;
+	}
+}
+
+void
+composer_move_cursor(struct composer *c, int delta)
+{
+	composer_flush(c);
+	c->cursor += delta;
+	if (c->cursor < 0) {
+		c->cursor = 0;
+	} else if (c->cursor > c->len) {
+		c->cursor = c->len;
+	}
+}
+
+void
+composer_remove_head(struct composer *c, int len)
+{
+	assert(c->pending[0] == '\0' && len <= c->len);
+	memmove(&c->chunks[0], &c->chunks[len], (c->len - len) * sizeof(c->chunks[0]));
+	c->len -= len;
+	c->cursor = c->len;
+}
+
+void
+composer_kana(const struct composer *c, int begin, int end, char *dst, size_t size)
+{
+	dst[0] = '\0';
+	for (int i = begin; i < end; i++) {
+		str_append(dst, size, c->chunks[i].kana);
+	}
+}
+
+void
+composer_raw(const struct composer *c, int begin, int end, char *dst, size_t size)
+{
+	dst[0] = '\0';
+	for (int i = begin; i < end; i++) {
+		str_append(dst, size, c->chunks[i].raw);
+	}
+}
+
+void
+composer_preedit(const struct composer *c, char *dst, size_t size, int *cursor)
+{
+	composer_kana(c, 0, c->cursor, dst, size);
+	str_append(dst, size, c->pending);
+	*cursor = strlen(dst);
+	for (int i = c->cursor; i < c->len; i++) {
+		str_append(dst, size, c->chunks[i].kana);
+	}
+}

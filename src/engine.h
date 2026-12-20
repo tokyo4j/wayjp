@@ -1,0 +1,50 @@
+#ifndef WAYJP_ENGINE_H
+#define WAYJP_ENGINE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <xkbcommon/xkbcommon.h>
+#include "composer.h"
+#include "converter.h"
+#include "dict.h"
+
+#define TEXT_MAX 4096
+#define CANDIDATES_PER_PAGE 9
+
+enum engine_modifier {
+	ENGINE_SHIFT = 1 << 0,
+	ENGINE_CTRL = 1 << 1,
+	ENGINE_ALT = 1 << 2,
+};
+
+/* Input method state machine independent of Wayland */
+struct engine {
+	const struct dict *dict;
+	bool enabled;
+	struct composer composer;
+	/* Converting while num_segs > 0 */
+	struct segment segs[READING_MAX];
+	int num_segs;
+	int focus;
+	bool show_candidates;
+	/* Text to commit, consumed by the caller */
+	char commit[TEXT_MAX];
+};
+
+struct preedit {
+	char text[TEXT_MAX];
+	int cursor;  /* in bytes */
+	/* Range of the focused segment in bytes; empty if none */
+	int focus_begin, focus_end;
+};
+
+void engine_init(struct engine *e, const struct dict *dict);
+/* Discards the composition */
+void engine_reset(struct engine *e);
+/* Returns false if the key should be passed to the application. */
+bool engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers);
+void engine_preedit(const struct engine *e, struct preedit *preedit);
+/* The segment whose candidates are shown, or NULL */
+const struct segment *engine_candidates(const struct engine *e);
+
+#endif

@@ -1,0 +1,528 @@
+#include <assert.h>
+#include <string.h>
+#include "engine.h"
+#include "kana.h"
+
+_Static_assert(COMPOSER_MAX <= READING_MAX, "a composition must fit in a reading");
+
+enum state {
+	STATE_OFF,
+	STATE_PRECOMPOSITION,  /* enabled with empty composition */
+	STATE_COMPOSITION,
+	STATE_CONVERSION,
+};
+
+enum command {
+	CMD_NONE,
+	CMD_IME_ON,
+	CMD_IME_OFF,
+	CMD_INSERT_SPACE,
+	CMD_INSERT_HALF_SPACE,
+	CMD_BACKSPACE,
+	CMD_DELETE,
+	CMD_MOVE_LEFT,
+	CMD_MOVE_RIGHT,
+	CMD_MOVE_BEGINNING,
+	CMD_MOVE_END,
+	CMD_COMMIT,
+	CMD_COMMIT_FIRST_SEGMENT,
+	CMD_CANCEL,
+	CMD_CANCEL_CONVERSION,
+	CMD_CONVERT,
+	CMD_CONVERT_NEXT,
+	CMD_CONVERT_PREV,
+	CMD_NEXT_PAGE,
+	CMD_PREV_PAGE,
+	CMD_FOCUS_LEFT,
+	CMD_FOCUS_RIGHT,
+	CMD_FOCUS_FIRST,
+	CMD_FOCUS_LAST,
+	CMD_SHRINK_SEGMENT,
+	CMD_EXPAND_SEGMENT,
+	/* Transliterations, in the order of F6-F10 */
+	CMD_TO_HIRAGANA,
+	CMD_TO_KATAKANA,
+	CMD_TO_HALFWIDTH,
+	CMD_TO_FULL_ALPHANUMERIC,
+	CMD_TO_HALF_ALPHANUMERIC,
+};
+
+struct binding {
+	enum state state;
+	uint32_t modifiers;
+	xkb_keysym_t sym;
+	enum command command;
+};
+
+#define S ENGINE_SHIFT
+#define C ENGINE_CTRL
+#define A ENGINE_ALT
+
+/* A subset of mozc's src/data/keymap/ms-ime.tsv */
+static const struct binding bindings[] = {
+	{STATE_OFF, 0, XKB_KEY_Zenkaku_Hankaku, CMD_IME_ON},
+	{STATE_OFF, 0, XKB_KEY_Kanji, CMD_IME_ON},
+	{STATE_OFF, 0, XKB_KEY_Hiragana_Katakana, CMD_IME_ON},
+	{STATE_OFF, 0, XKB_KEY_Eisu_toggle, CMD_IME_ON},
+	{STATE_OFF, A, XKB_KEY_grave, CMD_IME_ON},
+
+	{STATE_PRECOMPOSITION, 0, XKB_KEY_Zenkaku_Hankaku, CMD_IME_OFF},
+	{STATE_PRECOMPOSITION, 0, XKB_KEY_Kanji, CMD_IME_OFF},
+	{STATE_PRECOMPOSITION, A, XKB_KEY_grave, CMD_IME_OFF},
+	{STATE_PRECOMPOSITION, 0, XKB_KEY_space, CMD_INSERT_SPACE},
+	{STATE_PRECOMPOSITION, C | S, XKB_KEY_space, CMD_INSERT_SPACE},
+	{STATE_PRECOMPOSITION, S, XKB_KEY_space, CMD_INSERT_HALF_SPACE},
+
+	{STATE_COMPOSITION, 0, XKB_KEY_Zenkaku_Hankaku, CMD_IME_OFF},
+	{STATE_COMPOSITION, 0, XKB_KEY_Kanji, CMD_IME_OFF},
+	{STATE_COMPOSITION, A, XKB_KEY_grave, CMD_IME_OFF},
+	{STATE_COMPOSITION, 0, XKB_KEY_BackSpace, CMD_BACKSPACE},
+	{STATE_COMPOSITION, S, XKB_KEY_BackSpace, CMD_BACKSPACE},
+	{STATE_COMPOSITION, C, XKB_KEY_BackSpace, CMD_BACKSPACE},
+	{STATE_COMPOSITION, C, XKB_KEY_h, CMD_BACKSPACE},
+	{STATE_COMPOSITION, 0, XKB_KEY_Delete, CMD_DELETE},
+	{STATE_COMPOSITION, C, XKB_KEY_g, CMD_DELETE},
+	{STATE_COMPOSITION, 0, XKB_KEY_Left, CMD_MOVE_LEFT},
+	{STATE_COMPOSITION, S, XKB_KEY_Left, CMD_MOVE_LEFT},
+	{STATE_COMPOSITION, C, XKB_KEY_k, CMD_MOVE_LEFT},
+	{STATE_COMPOSITION, C, XKB_KEY_s, CMD_MOVE_LEFT},
+	{STATE_COMPOSITION, 0, XKB_KEY_Right, CMD_MOVE_RIGHT},
+	{STATE_COMPOSITION, S, XKB_KEY_Right, CMD_MOVE_RIGHT},
+	{STATE_COMPOSITION, C, XKB_KEY_l, CMD_MOVE_RIGHT},
+	{STATE_COMPOSITION, C, XKB_KEY_d, CMD_MOVE_RIGHT},
+	{STATE_COMPOSITION, 0, XKB_KEY_Home, CMD_MOVE_BEGINNING},
+	{STATE_COMPOSITION, C, XKB_KEY_a, CMD_MOVE_BEGINNING},
+	{STATE_COMPOSITION, C, XKB_KEY_e, CMD_MOVE_BEGINNING},
+	{STATE_COMPOSITION, C, XKB_KEY_Left, CMD_MOVE_BEGINNING},
+	{STATE_COMPOSITION, C, XKB_KEY_Up, CMD_MOVE_BEGINNING},
+	{STATE_COMPOSITION, 0, XKB_KEY_End, CMD_MOVE_END},
+	{STATE_COMPOSITION, 0, XKB_KEY_Down, CMD_MOVE_END},
+	{STATE_COMPOSITION, C, XKB_KEY_f, CMD_MOVE_END},
+	{STATE_COMPOSITION, C, XKB_KEY_n, CMD_MOVE_END},
+	{STATE_COMPOSITION, C, XKB_KEY_x, CMD_MOVE_END},
+	{STATE_COMPOSITION, C, XKB_KEY_Right, CMD_MOVE_END},
+	{STATE_COMPOSITION, C, XKB_KEY_Down, CMD_MOVE_END},
+	{STATE_COMPOSITION, 0, XKB_KEY_Return, CMD_COMMIT},
+	{STATE_COMPOSITION, 0, XKB_KEY_KP_Enter, CMD_COMMIT},
+	{STATE_COMPOSITION, C, XKB_KEY_Return, CMD_COMMIT},
+	{STATE_COMPOSITION, C, XKB_KEY_m, CMD_COMMIT},
+	{STATE_COMPOSITION, 0, XKB_KEY_Escape, CMD_CANCEL},
+	{STATE_COMPOSITION, S, XKB_KEY_Escape, CMD_CANCEL},
+	{STATE_COMPOSITION, C, XKB_KEY_z, CMD_CANCEL},
+	{STATE_COMPOSITION, 0, XKB_KEY_space, CMD_CONVERT},
+	{STATE_COMPOSITION, S, XKB_KEY_space, CMD_CONVERT},
+	{STATE_COMPOSITION, 0, XKB_KEY_Henkan, CMD_CONVERT},
+	{STATE_COMPOSITION, 0, XKB_KEY_F6, CMD_TO_HIRAGANA},
+	{STATE_COMPOSITION, C, XKB_KEY_u, CMD_TO_HIRAGANA},
+	{STATE_COMPOSITION, 0, XKB_KEY_F7, CMD_TO_KATAKANA},
+	{STATE_COMPOSITION, C, XKB_KEY_i, CMD_TO_KATAKANA},
+	{STATE_COMPOSITION, 0, XKB_KEY_F8, CMD_TO_HALFWIDTH},
+	{STATE_COMPOSITION, C, XKB_KEY_o, CMD_TO_HALFWIDTH},
+	{STATE_COMPOSITION, 0, XKB_KEY_F9, CMD_TO_FULL_ALPHANUMERIC},
+	{STATE_COMPOSITION, C, XKB_KEY_p, CMD_TO_FULL_ALPHANUMERIC},
+	{STATE_COMPOSITION, S, XKB_KEY_Muhenkan, CMD_TO_FULL_ALPHANUMERIC},
+	{STATE_COMPOSITION, 0, XKB_KEY_F10, CMD_TO_HALF_ALPHANUMERIC},
+	{STATE_COMPOSITION, C, XKB_KEY_t, CMD_TO_HALF_ALPHANUMERIC},
+
+	{STATE_CONVERSION, 0, XKB_KEY_Zenkaku_Hankaku, CMD_IME_OFF},
+	{STATE_CONVERSION, 0, XKB_KEY_Kanji, CMD_IME_OFF},
+	{STATE_CONVERSION, A, XKB_KEY_grave, CMD_IME_OFF},
+	{STATE_CONVERSION, 0, XKB_KEY_BackSpace, CMD_CANCEL_CONVERSION},
+	{STATE_CONVERSION, S, XKB_KEY_BackSpace, CMD_CANCEL_CONVERSION},
+	{STATE_CONVERSION, C, XKB_KEY_BackSpace, CMD_CANCEL_CONVERSION},
+	{STATE_CONVERSION, C, XKB_KEY_h, CMD_CANCEL_CONVERSION},
+	{STATE_CONVERSION, 0, XKB_KEY_Delete, CMD_CANCEL_CONVERSION},
+	{STATE_CONVERSION, C, XKB_KEY_g, CMD_CANCEL_CONVERSION},
+	{STATE_CONVERSION, 0, XKB_KEY_Escape, CMD_CANCEL_CONVERSION},
+	{STATE_CONVERSION, S, XKB_KEY_Escape, CMD_CANCEL_CONVERSION},
+	{STATE_CONVERSION, C, XKB_KEY_z, CMD_CANCEL_CONVERSION},
+	{STATE_CONVERSION, 0, XKB_KEY_Return, CMD_COMMIT},
+	{STATE_CONVERSION, 0, XKB_KEY_KP_Enter, CMD_COMMIT},
+	{STATE_CONVERSION, C, XKB_KEY_Return, CMD_COMMIT},
+	{STATE_CONVERSION, C, XKB_KEY_m, CMD_COMMIT},
+	{STATE_CONVERSION, C, XKB_KEY_Down, CMD_COMMIT_FIRST_SEGMENT},
+	{STATE_CONVERSION, C, XKB_KEY_n, CMD_COMMIT_FIRST_SEGMENT},
+	{STATE_CONVERSION, 0, XKB_KEY_space, CMD_CONVERT_NEXT},
+	{STATE_CONVERSION, 0, XKB_KEY_Henkan, CMD_CONVERT_NEXT},
+	{STATE_CONVERSION, 0, XKB_KEY_Down, CMD_CONVERT_NEXT},
+	{STATE_CONVERSION, C, XKB_KEY_x, CMD_CONVERT_NEXT},
+	{STATE_CONVERSION, S, XKB_KEY_space, CMD_CONVERT_PREV},
+	{STATE_CONVERSION, S, XKB_KEY_Henkan, CMD_CONVERT_PREV},
+	{STATE_CONVERSION, S, XKB_KEY_ISO_Left_Tab, CMD_CONVERT_PREV},
+	{STATE_CONVERSION, 0, XKB_KEY_Up, CMD_CONVERT_PREV},
+	{STATE_CONVERSION, C, XKB_KEY_e, CMD_CONVERT_PREV},
+	{STATE_CONVERSION, C, XKB_KEY_Up, CMD_CONVERT_PREV},
+	{STATE_CONVERSION, 0, XKB_KEY_Page_Down, CMD_NEXT_PAGE},
+	{STATE_CONVERSION, S, XKB_KEY_Down, CMD_NEXT_PAGE},
+	{STATE_CONVERSION, 0, XKB_KEY_Page_Up, CMD_PREV_PAGE},
+	{STATE_CONVERSION, S, XKB_KEY_Up, CMD_PREV_PAGE},
+	{STATE_CONVERSION, 0, XKB_KEY_Left, CMD_FOCUS_LEFT},
+	{STATE_CONVERSION, C, XKB_KEY_s, CMD_FOCUS_LEFT},
+	{STATE_CONVERSION, 0, XKB_KEY_Right, CMD_FOCUS_RIGHT},
+	{STATE_CONVERSION, C, XKB_KEY_d, CMD_FOCUS_RIGHT},
+	{STATE_CONVERSION, 0, XKB_KEY_Home, CMD_FOCUS_FIRST},
+	{STATE_CONVERSION, C, XKB_KEY_a, CMD_FOCUS_FIRST},
+	{STATE_CONVERSION, C, XKB_KEY_Left, CMD_FOCUS_FIRST},
+	{STATE_CONVERSION, 0, XKB_KEY_End, CMD_FOCUS_LAST},
+	{STATE_CONVERSION, C, XKB_KEY_f, CMD_FOCUS_LAST},
+	{STATE_CONVERSION, C, XKB_KEY_Right, CMD_FOCUS_LAST},
+	{STATE_CONVERSION, S, XKB_KEY_Left, CMD_SHRINK_SEGMENT},
+	{STATE_CONVERSION, C, XKB_KEY_k, CMD_SHRINK_SEGMENT},
+	{STATE_CONVERSION, S, XKB_KEY_Right, CMD_EXPAND_SEGMENT},
+	{STATE_CONVERSION, C, XKB_KEY_l, CMD_EXPAND_SEGMENT},
+	{STATE_CONVERSION, 0, XKB_KEY_F6, CMD_TO_HIRAGANA},
+	{STATE_CONVERSION, C, XKB_KEY_u, CMD_TO_HIRAGANA},
+	{STATE_CONVERSION, 0, XKB_KEY_F7, CMD_TO_KATAKANA},
+	{STATE_CONVERSION, C, XKB_KEY_i, CMD_TO_KATAKANA},
+	{STATE_CONVERSION, 0, XKB_KEY_F8, CMD_TO_HALFWIDTH},
+	{STATE_CONVERSION, C, XKB_KEY_o, CMD_TO_HALFWIDTH},
+	{STATE_CONVERSION, 0, XKB_KEY_F9, CMD_TO_FULL_ALPHANUMERIC},
+	{STATE_CONVERSION, C, XKB_KEY_p, CMD_TO_FULL_ALPHANUMERIC},
+	{STATE_CONVERSION, S, XKB_KEY_Muhenkan, CMD_TO_FULL_ALPHANUMERIC},
+	{STATE_CONVERSION, 0, XKB_KEY_F10, CMD_TO_HALF_ALPHANUMERIC},
+	{STATE_CONVERSION, C, XKB_KEY_t, CMD_TO_HALF_ALPHANUMERIC},
+};
+
+#undef S
+#undef C
+#undef A
+
+void
+engine_init(struct engine *e, const struct dict *dict)
+{
+	memset(e, 0, sizeof(*e));
+	e->dict = dict;
+}
+
+void
+engine_reset(struct engine *e)
+{
+	composer_clear(&e->composer);
+	e->num_segs = 0;
+	e->focus = 0;
+	e->show_candidates = false;
+}
+
+static enum state
+current_state(const struct engine *e)
+{
+	if (!e->enabled) {
+		return STATE_OFF;
+	} else if (e->num_segs > 0) {
+		return STATE_CONVERSION;
+	} else if (!composer_is_empty(&e->composer)) {
+		return STATE_COMPOSITION;
+	}
+	return STATE_PRECOMPOSITION;
+}
+
+static void
+transliterate(const struct engine *e, const struct segment *seg, enum command type,
+		char *dst, size_t size)
+{
+	char kana[TEXT_MAX], raw[TEXT_MAX];
+	composer_kana(&e->composer, seg->begin, seg->end, kana, sizeof(kana));
+	composer_raw(&e->composer, seg->begin, seg->end, raw, sizeof(raw));
+	switch (type) {
+	case CMD_TO_HIRAGANA:
+		strcpy(dst, kana);
+		break;
+	case CMD_TO_KATAKANA:
+		to_katakana(dst, size, kana);
+		break;
+	case CMD_TO_HALFWIDTH:
+		to_halfwidth(dst, size, kana);
+		break;
+	case CMD_TO_FULL_ALPHANUMERIC:
+		to_fullwidth(dst, size, raw);
+		break;
+	case CMD_TO_HALF_ALPHANUMERIC:
+		strcpy(dst, raw);
+		break;
+	default:
+		assert(false);
+	}
+}
+
+/* Converts the reading from segs[index] with num_fixed segments of given boundaries. */
+static void
+convert_from(struct engine *e, int index, int num_fixed)
+{
+	char reading[TEXT_MAX];
+	composer_kana(&e->composer, 0, e->composer.len, reading, sizeof(reading));
+	int begin = index > 0 ? e->segs[index - 1].end : 0;
+	uint16_t prev_rid = index > 0 ? e->segs[index - 1].rid : 0;
+	e->num_segs = index + convert(e->dict, reading, begin, prev_rid, e->segs + index, num_fixed);
+
+	for (int i = index; i < e->num_segs; i++) {
+		for (enum command type = CMD_TO_HIRAGANA; type <= CMD_TO_HALF_ALPHANUMERIC; type++) {
+			char text[TEXT_MAX];
+			transliterate(e, &e->segs[i], type, text, sizeof(text));
+			if (text[0] != '\0') {
+				segment_add_candidate(&e->segs[i], text);
+			}
+		}
+	}
+	e->show_candidates = false;
+}
+
+/* Converts the composition into segments, or into one segment if whole */
+static void
+start_conversion(struct engine *e, bool whole)
+{
+	composer_flush(&e->composer);
+	if (whole) {
+		e->segs[0].begin = 0;
+		e->segs[0].end = e->composer.len;
+	}
+	convert_from(e, 0, whole ? 1 : 0);
+	e->focus = 0;
+}
+
+static void
+select_transliteration(struct engine *e, enum command type)
+{
+	if (e->num_segs == 0) {
+		start_conversion(e, true);
+	}
+	struct segment *seg = &e->segs[e->focus];
+	char text[TEXT_MAX];
+	transliterate(e, seg, type, text, sizeof(text));
+	for (int i = 0; i < seg->num_candidates; i++) {
+		if (!strcmp(segment_candidate(seg, i), text)) {
+			seg->selected = i;
+		}
+	}
+	e->show_candidates = false;
+}
+
+static void
+commit_all(struct engine *e)
+{
+	if (e->num_segs > 0) {
+		for (int i = 0; i < e->num_segs; i++) {
+			const struct segment *seg = &e->segs[i];
+			str_append(e->commit, sizeof(e->commit), segment_candidate(seg, seg->selected));
+		}
+	} else {
+		char text[TEXT_MAX];
+		composer_flush(&e->composer);
+		composer_kana(&e->composer, 0, e->composer.len, text, sizeof(text));
+		str_append(e->commit, sizeof(e->commit), text);
+	}
+	engine_reset(e);
+}
+
+static void
+commit_first_segment(struct engine *e)
+{
+	const struct segment *first = &e->segs[0];
+	int len = first->end;
+	str_append(e->commit, sizeof(e->commit), segment_candidate(first, first->selected));
+	composer_remove_head(&e->composer, len);
+	e->num_segs--;
+	memmove(&e->segs[0], &e->segs[1], e->num_segs * sizeof(e->segs[0]));
+	for (int i = 0; i < e->num_segs; i++) {
+		e->segs[i].begin -= len;
+		e->segs[i].end -= len;
+	}
+	e->focus = 0;
+	e->show_candidates = false;
+}
+
+static void
+resize_segment(struct engine *e, int delta)
+{
+	struct segment *seg = &e->segs[e->focus];
+	int end = seg->end + delta;
+	if (end > seg->begin && end <= e->composer.len) {
+		seg->end = end;
+		convert_from(e, e->focus, 1);
+	}
+}
+
+static void
+move_candidate(struct engine *e, int delta)
+{
+	struct segment *seg = &e->segs[e->focus];
+	seg->selected = (seg->selected + delta + seg->num_candidates) % seg->num_candidates;
+	e->show_candidates = true;
+}
+
+static void
+move_page(struct engine *e, int delta)
+{
+	struct segment *seg = &e->segs[e->focus];
+	int num_pages = (seg->num_candidates + CANDIDATES_PER_PAGE - 1) / CANDIDATES_PER_PAGE;
+	int page = (seg->selected / CANDIDATES_PER_PAGE + delta + num_pages) % num_pages;
+	seg->selected = page * CANDIDATES_PER_PAGE;
+	e->show_candidates = true;
+}
+
+static void
+move_focus(struct engine *e, int focus)
+{
+	e->focus = (focus + e->num_segs) % e->num_segs;
+	e->show_candidates = false;
+}
+
+static void
+run_command(struct engine *e, enum command command)
+{
+	switch (command) {
+	case CMD_NONE:
+		assert(false);
+		break;
+	case CMD_IME_ON:
+		e->enabled = true;
+		break;
+	case CMD_IME_OFF:
+		commit_all(e);
+		e->enabled = false;
+		break;
+	case CMD_INSERT_SPACE:
+		str_append(e->commit, sizeof(e->commit), "　");
+		break;
+	case CMD_INSERT_HALF_SPACE:
+		str_append(e->commit, sizeof(e->commit), " ");
+		break;
+	case CMD_BACKSPACE:
+		composer_backspace(&e->composer);
+		break;
+	case CMD_DELETE:
+		composer_delete(&e->composer);
+		break;
+	case CMD_MOVE_LEFT:
+		composer_move_cursor(&e->composer, -1);
+		break;
+	case CMD_MOVE_RIGHT:
+		composer_move_cursor(&e->composer, 1);
+		break;
+	case CMD_MOVE_BEGINNING:
+		composer_move_cursor(&e->composer, -COMPOSER_MAX);
+		break;
+	case CMD_MOVE_END:
+		composer_move_cursor(&e->composer, COMPOSER_MAX);
+		break;
+	case CMD_COMMIT:
+		commit_all(e);
+		break;
+	case CMD_COMMIT_FIRST_SEGMENT:
+		commit_first_segment(e);
+		break;
+	case CMD_CANCEL:
+		engine_reset(e);
+		break;
+	case CMD_CANCEL_CONVERSION:
+		e->num_segs = 0;
+		e->show_candidates = false;
+		composer_move_cursor(&e->composer, COMPOSER_MAX);
+		break;
+	case CMD_CONVERT:
+		start_conversion(e, false);
+		break;
+	case CMD_CONVERT_NEXT:
+		move_candidate(e, 1);
+		break;
+	case CMD_CONVERT_PREV:
+		move_candidate(e, -1);
+		break;
+	case CMD_NEXT_PAGE:
+		move_page(e, 1);
+		break;
+	case CMD_PREV_PAGE:
+		move_page(e, -1);
+		break;
+	case CMD_FOCUS_LEFT:
+		move_focus(e, e->focus - 1);
+		break;
+	case CMD_FOCUS_RIGHT:
+		move_focus(e, e->focus + 1);
+		break;
+	case CMD_FOCUS_FIRST:
+		move_focus(e, 0);
+		break;
+	case CMD_FOCUS_LAST:
+		move_focus(e, e->num_segs - 1);
+		break;
+	case CMD_SHRINK_SEGMENT:
+		resize_segment(e, -1);
+		break;
+	case CMD_EXPAND_SEGMENT:
+		resize_segment(e, 1);
+		break;
+	case CMD_TO_HIRAGANA:
+	case CMD_TO_KATAKANA:
+	case CMD_TO_HALFWIDTH:
+	case CMD_TO_FULL_ALPHANUMERIC:
+	case CMD_TO_HALF_ALPHANUMERIC:
+		select_transliteration(e, command);
+		break;
+	}
+}
+
+/* Selects a candidate on the shown page by its number */
+static void
+select_by_number(struct engine *e, int number)
+{
+	struct segment *seg = &e->segs[e->focus];
+	int index = seg->selected / CANDIDATES_PER_PAGE * CANDIDATES_PER_PAGE + number - 1;
+	if (index < seg->num_candidates) {
+		seg->selected = index;
+		e->show_candidates = false;
+	}
+}
+
+bool
+engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
+{
+	enum state state = current_state(e);
+	for (size_t i = 0; i < sizeof(bindings) / sizeof(bindings[0]); i++) {
+		const struct binding *b = &bindings[i];
+		if (b->state == state && b->modifiers == modifiers && b->sym == sym) {
+			run_command(e, b->command);
+			return true;
+		}
+	}
+
+	bool printable = sym > XKB_KEY_space && sym <= XKB_KEY_asciitilde;
+	if (state == STATE_OFF || !printable || (modifiers & (ENGINE_CTRL | ENGINE_ALT))) {
+		return false;
+	}
+	if (e->show_candidates && sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+		select_by_number(e, sym - XKB_KEY_0);
+		return true;
+	}
+	if (state == STATE_CONVERSION) {
+		commit_all(e);
+	}
+	composer_input(&e->composer, sym);
+	return true;
+}
+
+void
+engine_preedit(const struct engine *e, struct preedit *preedit)
+{
+	*preedit = (struct preedit){0};
+	if (e->num_segs == 0) {
+		composer_preedit(&e->composer, preedit->text, sizeof(preedit->text), &preedit->cursor);
+		return;
+	}
+	for (int i = 0; i < e->num_segs; i++) {
+		const struct segment *seg = &e->segs[i];
+		if (i == e->focus) {
+			preedit->focus_begin = strlen(preedit->text);
+		}
+		str_append(preedit->text, sizeof(preedit->text), segment_candidate(seg, seg->selected));
+		if (i == e->focus) {
+			preedit->focus_end = strlen(preedit->text);
+		}
+	}
+	preedit->cursor = preedit->focus_begin;
+}
+
+const struct segment *
+engine_candidates(const struct engine *e)
+{
+	return e->show_candidates ? &e->segs[e->focus] : NULL;
+}

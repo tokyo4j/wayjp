@@ -1,0 +1,39 @@
+#ifndef WAYJP_CONVERTER_H
+#define WAYJP_CONVERTER_H
+
+#include "dict.h"
+
+#define READING_MAX 64  /* in characters */
+#define CANDIDATES_MAX 64
+#define CANDIDATE_POOL_SIZE 8192
+/* Room convert() leaves for candidates added by the caller */
+#define CANDIDATES_RESERVED 8
+#define CANDIDATE_POOL_RESERVED 3072
+
+/* A bunsetsu and its conversion candidates */
+struct segment {
+	int begin, end;  /* character offsets into the reading */
+	/* POS ids at both ends of the best path, used as context by neighbors */
+	uint16_t lid, rid;
+	int selected;
+	int num_candidates;
+	int candidate_offsets[CANDIDATES_MAX];  /* into pool */
+	int pool_used;
+	char pool[CANDIDATE_POOL_SIZE];
+};
+
+/*
+ * Converts the reading from the character offset begin to the end into
+ * segments and returns the number of segments. The boundaries of the first
+ * num_fixed segments are given by the caller, and the rest are found
+ * automatically. prev_rid is the right POS id of the word before begin.
+ */
+int convert(const struct dict *dict, const char *reading, int begin, uint16_t prev_rid,
+	struct segment *segs, int num_fixed);
+
+/* Adds a candidate unless it is a duplicate or the segment is full. */
+void segment_add_candidate(struct segment *seg, const char *text);
+
+const char *segment_candidate(const struct segment *seg, int index);
+
+#endif
