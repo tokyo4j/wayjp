@@ -275,7 +275,6 @@ main(int argc, char **argv)
 	}
 
 	struct dict_header header = {
-		.magic = DICT_MAGIC,
 		.num_ids = num_ids,
 		.num_readings = num_readings,
 		.num_entries = num_words,

@@ -1,40 +1,15 @@
-#include <fcntl.h>
-#include <stdio.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #include "dict.h"
 
-bool
-dict_open(struct dict *dict, const char *path)
+/* Defined in dict_data.S */
+extern const struct dict_header dict_data;
+
+void
+dict_init(struct dict *dict)
 {
-	int fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		perror(path);
-		return false;
-	}
-	struct stat st;
-	fstat(fd, &st);
-	void *map = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-	close(fd);
-	if (map == MAP_FAILED) {
-		perror(path);
-		return false;
-	}
-
-	const struct dict_header *header = map;
-	if ((size_t)st.st_size < sizeof(*header)
-			|| memcmp(header->magic, DICT_MAGIC, sizeof(header->magic))) {
-		fprintf(stderr, "%s: not a wayjp dictionary\n", path);
-		munmap(map, st.st_size);
-		return false;
-	}
-
+	const struct dict_header *header = &dict_data;
 	uint32_t matrix_size = header->num_ids * header->num_ids;
 	*dict = (struct dict){
-		.map = map,
-		.map_size = st.st_size,
 		.num_ids = header->num_ids,
 		.num_readings = header->num_readings,
 		.unknown_id = header->unknown_id,
@@ -44,7 +19,6 @@ dict_open(struct dict *dict, const char *path)
 	dict->connection = (const int16_t *)(dict->entries + header->num_entries);
 	dict->boundary = (const uint8_t *)(dict->connection + matrix_size);
 	dict->strings = (const char *)(dict->boundary + (matrix_size + 7) / 8);
-	return true;
 }
 
 static int

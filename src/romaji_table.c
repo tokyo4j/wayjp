@@ -1,5 +1,7 @@
-/* Generated from mozc src/data/preedit/romanji-hiragana.tsv
- * Copyright 2010-2021, Google Inc. (BSD-3-Clause) */
+/*
+ * Generated from mozc's src/data/preedit/romanji-hiragana.tsv
+ * Copyright 2010-2021, Google Inc. (license: data/mozc/LICENSE)
+ */
 
 #include "romaji_table.h"
 

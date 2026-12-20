@@ -2,7 +2,7 @@
  * Types each line of stdin as romaji into the engine, converts it, and
  * prints the segments with their candidates. For testing the engine.
  *
- * Usage: convert DICT < input
+ * Usage: convert < input
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,16 +12,10 @@
 #define PRINTED_CANDIDATES 8
 
 int
-main(int argc, char **argv)
+main(void)
 {
-	if (argc != 2) {
-		fprintf(stderr, "usage: %s DICT\n", argv[0]);
-		return 1;
-	}
 	struct dict dict;
-	if (!dict_open(&dict, argv[1])) {
-		return 1;
-	}
+	dict_init(&dict);
 	struct engine *engine = malloc(sizeof(*engine));
 	engine_init(engine, &dict);
 	engine->enabled = true;

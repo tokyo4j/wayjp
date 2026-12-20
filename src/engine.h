@@ -41,7 +41,10 @@ struct preedit {
 void engine_init(struct engine *e, const struct dict *dict);
 /* Discards the composition */
 void engine_reset(struct engine *e);
-/* Returns false if the key should be passed to the application. */
+/*
+ * Returns false if the key should be passed to the application. Text to
+ * commit may be left in either case.
+ */
 bool engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers);
 void engine_preedit(const struct engine *e, struct preedit *preedit);
 /* The segment whose candidates are shown, or NULL */

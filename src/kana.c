@@ -8,7 +8,10 @@
 #define FULLWIDTH_OFFSET (0xff01 - 0x21)
 #define IDEOGRAPHIC_SPACE 0x3000
 
-/* From mozc src/data/preedit/fullwidthkatakana-halfwidthkatakana.tsv */
+/*
+ * From mozc's src/data/preedit/fullwidthkatakana-halfwidthkatakana.tsv
+ * (license: data/mozc/LICENSE)
+ */
 static const char *const halfwidth_table[][2] = {
 	{"。", "｡"}, {"「", "｢"}, {"」", "｣"}, {"、", "､"}, {"・", "･"},
 	{"ヲ", "ｦ"}, {"ァ", "ｧ"}, {"ィ", "ｨ"}, {"ゥ", "ｩ"}, {"ェ", "ｪ"},

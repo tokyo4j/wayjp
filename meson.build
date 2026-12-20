@@ -1,6 +1,6 @@
 project('wayjp', 'c',
   version : '0.1',
-  license : ['MIT'],
+  license : ['MIT', 'BSD-3-Clause', 'NAIST-2003'],
   default_options : ['c_std=c11', 'warning_level=2', 'buildtype=debugoptimized'])
 
 cc = meson.get_compiler('c')
@@ -55,47 +55,51 @@ foreach xml : [
     command : [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 endforeach
 
-# Dictionary compiled from mozc's data
-mozc_data_dir = meson.project_source_root() / get_option('mozc_data_dir')
+# Dictionary compiled from mozc's data, fetched by tools/fetch-mozc-data.sh
 mkdict = executable('mkdict', 'tools/mkdict.c',
   include_directories : include_directories('src'))
-dict_dir = get_option('datadir') / 'wayjp'
 dict_inputs = [
-  mozc_data_dir / 'dictionary_oss/id.def',
-  mozc_data_dir / 'rules/segmenter.def',
-  mozc_data_dir / 'dictionary_oss/connection_single_column.txt',
+  'data/mozc/id.def',
+  'data/mozc/segmenter.def',
+  'data/mozc/connection_single_column.txt',
 ]
 foreach i : range(10)
-  dict_inputs += mozc_data_dir / 'dictionary_oss/dictionary0@0@.txt'.format(i)
+  dict_inputs += 'data/mozc/dictionary0@0@.txt'.format(i)
 endforeach
 dict = custom_target('dict',
   input : dict_inputs,
   output : 'dict.bin',
-  command : [mkdict, '@OUTPUT@', '@INPUT@'],
-  build_by_default : true,
-  install : true,
-  install_dir : dict_dir)
+  command : [mkdict, '@OUTPUT@', '@INPUT@'])
+# Not listed as a source, since compilers do not report .incbin as a dependency
+dict_data = custom_target('dict_data',
+  input : 'src/dict_data.S',
+  output : 'dict_data.o',
+  depends : dict,
+  command : [cc.cmd_array(), '-c', '-I@OUTDIR@', '@INPUT@', '-o', '@OUTPUT@'])
 
-engine_src = files(
+engine_src = [dict_data, files(
   'src/composer.c',
   'src/converter.c',
   'src/dict.c',
   'src/engine.c',
   'src/kana.c',
   'src/romaji_table.c',
-)
+)]
 
 executable('wayjp',
   'src/main.c',
   'src/popup.c',
   engine_src,
   protocol_src,
-  c_args : '-DWAYJP_DICT_PATH="@0@"'.format(get_option('prefix') / dict_dir / 'dict.bin'),
   dependencies : [wayland_client, xkbcommon, cairo, pangocairo],
   install : true)
 
 # Lets KWin offer wayjp as a virtual keyboard (input method)
 install_data('data/wayjp.desktop', install_dir : get_option('datadir') / 'applications')
+
+license_dir = get_option('datadir') / 'licenses/wayjp'
+install_data('LICENSE', install_dir : license_dir)
+install_data('data/mozc/LICENSE', install_dir : license_dir, rename : 'LICENSE.mozc')
 
 executable('convert',
   'tools/convert.c',

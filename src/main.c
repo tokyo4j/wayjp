@@ -15,6 +15,12 @@
 #include "text-input-unstable-v1-client-protocol.h"
 
 #define KEY_COUNT 0x300  /* KEY_CNT in linux/input-event-codes.h */
+/*
+ * The grabbed keyboard has the version of the context, 1, which lacks
+ * repeat_info, so the repeat is usually not told.
+ */
+#define DEFAULT_REPEAT_RATE 25
+#define DEFAULT_REPEAT_DELAY 600
 
 struct wayjp {
 	struct wl_display *display;
@@ -96,11 +102,12 @@ static bool
 process_key(struct wayjp *wayjp, uint32_t key)
 {
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(wayjp->xkb_state, key + 8);
-	if (!engine_key(wayjp->engine, sym, engine_modifiers(wayjp->xkb_state))) {
-		return false;
+	bool handled = engine_key(wayjp->engine, sym, engine_modifiers(wayjp->xkb_state));
+	/* An unhandled key may commit the composition, which precedes the key */
+	if (handled || wayjp->engine->commit[0] != '\0') {
+		update(wayjp);
 	}
-	update(wayjp);
-	return true;
+	return handled;
 }
 
 static void
@@ -368,13 +375,10 @@ run(struct wayjp *wayjp)
 }
 
 int
-main(int argc, char **argv)
+main(void)
 {
-	const char *dict_path = argc > 1 ? argv[1] : WAYJP_DICT_PATH;
 	struct dict dict;
-	if (!dict_open(&dict, dict_path)) {
-		return 1;
-	}
+	dict_init(&dict);
 
 	struct wayjp wayjp = {0};
 	wayjp.display = wl_display_connect(NULL);
@@ -394,6 +398,8 @@ main(int argc, char **argv)
 	engine_init(wayjp.engine, &dict);
 	wayjp.xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	wayjp.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+	wayjp.repeat_rate = DEFAULT_REPEAT_RATE;
+	wayjp.repeat_delay = DEFAULT_REPEAT_DELAY;
 	popup_init(&wayjp.popup, wayjp.compositor, wayjp.shm, wayjp.input_panel);
 	zwp_input_method_v1_add_listener(wayjp.input_method, &input_method_listener, &wayjp);
 

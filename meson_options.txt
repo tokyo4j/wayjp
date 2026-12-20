@@ -1,2 +1,0 @@
-option('mozc_data_dir', type : 'string', value : 'refs/mozc/src/data',
-  description : 'mozc\'s src/data directory, relative to the source root or absolute')

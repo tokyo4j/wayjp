@@ -58,7 +58,7 @@ struct binding {
 #define C ENGINE_CTRL
 #define A ENGINE_ALT
 
-/* A subset of mozc's src/data/keymap/ms-ime.tsv */
+/* A subset of mozc's src/data/keymap/ms-ime.tsv (license: data/mozc/LICENSE) */
 static const struct binding bindings[] = {
 	{STATE_OFF, 0, XKB_KEY_Zenkaku_Hankaku, CMD_IME_ON},
 	{STATE_OFF, 0, XKB_KEY_Kanji, CMD_IME_ON},
@@ -473,6 +473,15 @@ select_by_number(struct engine *e, int number)
 	}
 }
 
+static bool
+is_modifier(xkb_keysym_t sym)
+{
+	return (sym >= XKB_KEY_Shift_L && sym <= XKB_KEY_Hyper_R)
+		|| (sym >= XKB_KEY_ISO_Lock && sym <= XKB_KEY_ISO_Last_Group_Lock)
+		|| sym == XKB_KEY_Mode_switch || sym == XKB_KEY_Num_Lock
+		|| sym == XKB_KEY_NoSymbol;
+}
+
 bool
 engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
 {
@@ -485,8 +494,16 @@ engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
 		}
 	}
 
+	if (state == STATE_OFF || is_modifier(sym)) {
+		return false;
+	}
 	bool printable = sym > XKB_KEY_space && sym <= XKB_KEY_asciitilde;
-	if (state == STATE_OFF || !printable || (modifiers & (ENGINE_CTRL | ENGINE_ALT))) {
+	if (!printable || (modifiers & (ENGINE_CTRL | ENGINE_ALT))) {
+		/*
+		 * The key goes to the application, which may move the focus,
+		 * e.g. by Tab, so the composition is committed before it.
+		 */
+		commit_all(e);
 		return false;
 	}
 	if (e->show_candidates && sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
