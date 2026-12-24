@@ -14,6 +14,7 @@ static const struct {
 	{"composition", STATE_COMPOSITION},
 	{"suggestion", STATE_SUGGESTION},
 	{"conversion", STATE_CONVERSION},
+	{"multi-column", STATE_MULTI_COLUMN},
 };
 
 static const struct {
@@ -26,7 +27,8 @@ static const struct {
 };
 
 #define TYPING (STATE_COMPOSITION | STATE_SUGGESTION)
-#define ANY (STATE_OFF | STATE_PRECOMPOSITION | TYPING | STATE_CONVERSION)
+#define CONVERTING (STATE_CONVERSION | STATE_MULTI_COLUMN)
+#define ANY (STATE_OFF | STATE_PRECOMPOSITION | TYPING | CONVERTING)
 
 static const struct {
 	const char *name;
@@ -47,33 +49,34 @@ static const struct {
 	[CMD_MOVE_RIGHT] = {"move-right", TYPING},
 	[CMD_MOVE_BEGINNING] = {"move-beginning", TYPING},
 	[CMD_MOVE_END] = {"move-end", TYPING},
-	[CMD_COMMIT] = {"commit", TYPING | STATE_CONVERSION},
-	[CMD_COMMIT_FIRST_SEGMENT] = {"commit-first-segment", STATE_CONVERSION},
-	[CMD_CANCEL] = {"cancel", TYPING | STATE_CONVERSION},
-	[CMD_CANCEL_CONVERSION] = {"cancel-conversion", STATE_CONVERSION},
+	[CMD_COMMIT] = {"commit", TYPING | CONVERTING},
+	[CMD_COMMIT_FIRST_SEGMENT] = {"commit-first-segment", CONVERTING},
+	[CMD_CANCEL] = {"cancel", TYPING | CONVERTING},
+	[CMD_CANCEL_CONVERSION] = {"cancel-conversion", CONVERTING},
 	[CMD_CONVERT] = {"convert", TYPING},
 	[CMD_CONVERT_OR_SPACE] = {"convert-or-space", TYPING},
 	[CMD_RECONVERT] = {"reconvert", STATE_PRECOMPOSITION},
-	[CMD_CONVERT_NEXT] = {"convert-next", STATE_CONVERSION},
-	[CMD_CONVERT_PREV] = {"convert-prev", STATE_CONVERSION},
+	[CMD_CONVERT_NEXT] = {"convert-next", CONVERTING},
+	[CMD_CONVERT_PREV] = {"convert-prev", CONVERTING},
 	[CMD_SELECT_SUGGESTION] = {"select-suggestion", STATE_SUGGESTION},
 	[CMD_COMMIT_FIRST_SUGGESTION] = {"commit-first-suggestion", STATE_SUGGESTION},
-	[CMD_NEXT_COLUMN] = {"next-column", STATE_CONVERSION},
-	[CMD_PREV_COLUMN] = {"prev-column", STATE_CONVERSION},
-	[CMD_FOCUS_LEFT] = {"focus-left", STATE_CONVERSION},
-	[CMD_FOCUS_RIGHT] = {"focus-right", STATE_CONVERSION},
-	[CMD_FOCUS_FIRST] = {"focus-first", STATE_CONVERSION},
-	[CMD_FOCUS_LAST] = {"focus-last", STATE_CONVERSION},
-	[CMD_SHRINK_SEGMENT] = {"shrink-segment", STATE_CONVERSION},
-	[CMD_EXPAND_SEGMENT] = {"expand-segment", STATE_CONVERSION},
-	[CMD_TO_HIRAGANA] = {"to-hiragana", TYPING | STATE_CONVERSION},
-	[CMD_TO_KATAKANA] = {"to-katakana", TYPING | STATE_CONVERSION},
-	[CMD_TO_HALFWIDTH] = {"to-halfwidth", TYPING | STATE_CONVERSION},
-	[CMD_TO_FULL_ALPHANUMERIC] = {"to-full-alphanumeric", TYPING | STATE_CONVERSION},
-	[CMD_TO_HALF_ALPHANUMERIC] = {"to-half-alphanumeric", TYPING | STATE_CONVERSION},
+	[CMD_NEXT_COLUMN] = {"next-column", CONVERTING},
+	[CMD_PREV_COLUMN] = {"prev-column", CONVERTING},
+	[CMD_FOCUS_LEFT] = {"focus-left", CONVERTING},
+	[CMD_FOCUS_RIGHT] = {"focus-right", CONVERTING},
+	[CMD_FOCUS_FIRST] = {"focus-first", CONVERTING},
+	[CMD_FOCUS_LAST] = {"focus-last", CONVERTING},
+	[CMD_SHRINK_SEGMENT] = {"shrink-segment", CONVERTING},
+	[CMD_EXPAND_SEGMENT] = {"expand-segment", CONVERTING},
+	[CMD_TO_HIRAGANA] = {"to-hiragana", TYPING | CONVERTING},
+	[CMD_TO_KATAKANA] = {"to-katakana", TYPING | CONVERTING},
+	[CMD_TO_HALFWIDTH] = {"to-halfwidth", TYPING | CONVERTING},
+	[CMD_TO_FULL_ALPHANUMERIC] = {"to-full-alphanumeric", TYPING | CONVERTING},
+	[CMD_TO_HALF_ALPHANUMERIC] = {"to-half-alphanumeric", TYPING | CONVERTING},
 };
 
 #undef TYPING
+#undef CONVERTING
 #undef ANY
 
 #define S MOD_SHIFT
@@ -205,15 +208,15 @@ static const struct binding default_bindings[] = {
 	{STATE_CONVERSION, 0, XKB_KEY_Page_Up, CMD_PREV_COLUMN},
 	{STATE_CONVERSION, S, XKB_KEY_Up, CMD_PREV_COLUMN},
 	{STATE_CONVERSION, 0, XKB_KEY_Left, CMD_FOCUS_LEFT},
+	{STATE_CONVERSION, C, XKB_KEY_Left, CMD_FOCUS_LEFT},
 	{STATE_CONVERSION, C, XKB_KEY_s, CMD_FOCUS_LEFT},
 	{STATE_CONVERSION, 0, XKB_KEY_Right, CMD_FOCUS_RIGHT},
+	{STATE_CONVERSION, C, XKB_KEY_Right, CMD_FOCUS_RIGHT},
 	{STATE_CONVERSION, C, XKB_KEY_d, CMD_FOCUS_RIGHT},
 	{STATE_CONVERSION, 0, XKB_KEY_Home, CMD_FOCUS_FIRST},
 	{STATE_CONVERSION, C, XKB_KEY_a, CMD_FOCUS_FIRST},
-	{STATE_CONVERSION, C, XKB_KEY_Left, CMD_FOCUS_FIRST},
 	{STATE_CONVERSION, 0, XKB_KEY_End, CMD_FOCUS_LAST},
 	{STATE_CONVERSION, C, XKB_KEY_f, CMD_FOCUS_LAST},
-	{STATE_CONVERSION, C, XKB_KEY_Right, CMD_FOCUS_LAST},
 	{STATE_CONVERSION, S, XKB_KEY_Left, CMD_SHRINK_SEGMENT},
 	{STATE_CONVERSION, C, XKB_KEY_k, CMD_SHRINK_SEGMENT},
 	{STATE_CONVERSION, S, XKB_KEY_Right, CMD_EXPAND_SEGMENT},
@@ -229,6 +232,9 @@ static const struct binding default_bindings[] = {
 	{STATE_CONVERSION, S, XKB_KEY_Muhenkan, CMD_TO_FULL_ALPHANUMERIC},
 	{STATE_CONVERSION, 0, XKB_KEY_F10, CMD_TO_HALF_ALPHANUMERIC},
 	{STATE_CONVERSION, C, XKB_KEY_t, CMD_TO_HALF_ALPHANUMERIC},
+
+	{STATE_MULTI_COLUMN, 0, XKB_KEY_Left, CMD_PREV_COLUMN},
+	{STATE_MULTI_COLUMN, 0, XKB_KEY_Right, CMD_NEXT_COLUMN},
 };
 
 #undef S
@@ -345,6 +351,9 @@ keymap_find(const struct keymap *keymap, enum state state, xkb_keysym_t sym, uin
 	enum command command = find_in_state(keymap, state, sym, mods);
 	if (command == CMD_NONE && state == STATE_SUGGESTION) {
 		return find_in_state(keymap, STATE_COMPOSITION, sym, mods);
+	}
+	if (command == CMD_NONE && state == STATE_MULTI_COLUMN) {
+		return find_in_state(keymap, STATE_CONVERSION, sym, mods);
 	}
 	return command;
 }

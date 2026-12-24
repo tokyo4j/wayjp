@@ -14,6 +14,8 @@ enum state {
 	/* Composition with suggestions, which inherits its bindings */
 	STATE_SUGGESTION = 1 << 3,
 	STATE_CONVERSION = 1 << 4,
+	/* Conversion with multiple columns of candidates, which inherits its bindings */
+	STATE_MULTI_COLUMN = 1 << 5,
 };
 
 enum modifier {

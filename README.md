@@ -77,7 +77,8 @@ the tray icon. The main keys are:
 | Shift+Enter | Commit the first suggestion | |
 | Page Down, Page Up | | Next or previous column of candidates |
 | 1-9 | | Pick from the numbered candidates |
-| Left, Right | Move the cursor | Move to another segment |
+| Left, Right | Move the cursor | Move to another segment, or another column if multiple ones are shown |
+| Ctrl+Left, Ctrl+Right | Move to the beginning or end | Move to another segment |
 | Shift+Left, Shift+Right | Move the cursor | Resize the segment |
 | F6, F7, F8 | To hiragana, katakana, halfwidth katakana | Same |
 | F9, F10 | To fullwidth, halfwidth alphanumeric | Same |
@@ -135,6 +136,7 @@ The states are separated by commas:
 | `composition` | While typing |
 | `suggestion` | While typing with suggestions shown. Keys not bound here work as in `composition` |
 | `conversion` | While converting |
+| `multi-column` | While converting with multiple columns of candidates shown. Keys not bound here work as in `conversion` |
 
 Commands are available only in some of the states:
 
@@ -144,8 +146,8 @@ Commands are available only in some of the states:
 | `precomposition` | `insert-space`, `insert-half-space`, `reconvert` |
 | `composition`, `suggestion` | `backspace`, `delete`, `move-left`, `move-right`, `move-beginning`, `move-end`, `convert`, `convert-or-space` |
 | `suggestion` | `select-suggestion`, `commit-first-suggestion` |
-| `composition`, `suggestion`, `conversion` | `commit`, `cancel`, `to-hiragana`, `to-katakana`, `to-halfwidth`, `to-full-alphanumeric`, `to-half-alphanumeric` |
-| `conversion` | `convert-next`, `convert-prev`, `next-column`, `prev-column`, `focus-left`, `focus-right`, `focus-first`, `focus-last`, `shrink-segment`, `expand-segment`, `commit-first-segment`, `cancel-conversion` |
+| `composition`, `suggestion`, `conversion`, `multi-column` | `commit`, `cancel`, `to-hiragana`, `to-katakana`, `to-halfwidth`, `to-full-alphanumeric`, `to-half-alphanumeric` |
+| `conversion`, `multi-column` | `convert-next`, `convert-prev`, `next-column`, `prev-column`, `focus-left`, `focus-right`, `focus-first`, `focus-last`, `shrink-segment`, `expand-segment`, `commit-first-segment`, `cancel-conversion` |
 
 ## Development
 

@@ -92,7 +92,7 @@ current_state(const struct engine *e)
 	if (!e->enabled) {
 		return STATE_OFF;
 	} else if (e->num_segs > 0) {
-		return STATE_CONVERSION;
+		return e->view == VIEW_MULTI_COLUMN ? STATE_MULTI_COLUMN : STATE_CONVERSION;
 	} else if (e->num_suggestions > 0) {
 		return STATE_SUGGESTION;
 	} else if (!composer_is_empty(&e->composer)) {
@@ -383,13 +383,15 @@ move_candidate(struct engine *e, int delta)
 	show_candidate(e, (seg->selected + delta + seg->num_candidates) % seg->num_candidates);
 }
 
+/* Selects the candidate in the same row of another column, or the last one if it is shorter */
 static void
 move_column(struct engine *e, int delta)
 {
 	const struct segment *seg = &e->segs[e->focus];
 	int num_columns = (seg->num_candidates + CANDIDATES_PER_COLUMN - 1) / CANDIDATES_PER_COLUMN;
 	int column = (seg->selected / CANDIDATES_PER_COLUMN + delta + num_columns) % num_columns;
-	show_candidate(e, column * CANDIDATES_PER_COLUMN);
+	int index = column * CANDIDATES_PER_COLUMN + seg->selected % CANDIDATES_PER_COLUMN;
+	show_candidate(e, index < seg->num_candidates ? index : seg->num_candidates - 1);
 }
 
 static void
@@ -600,7 +602,7 @@ handle_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
 		select_by_number(e, sym - XKB_KEY_0);
 		return true;
 	}
-	if (state == STATE_CONVERSION) {
+	if (e->num_segs > 0) {
 		commit_all(e);
 	}
 	composer_input(&e->composer, sym);
