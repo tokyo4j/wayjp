@@ -71,7 +71,7 @@ add_candidate(struct candidate_list *list, struct candidate candidate)
 	list->candidates[list->num++] = candidate;
 }
 
-/* Adds the words with the reading of a node if the composition may become it, except for typed. */
+/* Adds the words with the reading of a node if the composition may become it. */
 static void
 add_words(struct candidate_list *list, const struct dict *dict, const struct dict_table *table,
 		const struct composer *composer, const char *typed, uint32_t reading_node)
@@ -85,14 +85,10 @@ add_words(struct candidate_list *list, const struct dict *dict, const struct dic
 	if (!composer_may_become(composer, reading)) {
 		return;
 	}
-	uint32_t typed_surface = trie_find(&table->surfaces, typed, strlen(typed));
 	/* Like mozc, favor words that save more typing */
 	int bonus = COST_FACTOR * log(1 + utf8_len(reading + strlen(typed)));
 	for (uint32_t i = tokens.begin; i < tokens.end; i++) {
 		struct dict_entry entry = dict_entry(table, i);
-		if (entry.surface == typed_surface) {
-			continue;
-		}
 		add_candidate(list, (struct candidate){
 			.table = table,
 			.reading = reading_node,
@@ -124,11 +120,15 @@ suggest(const struct dict *dict, const struct history *history,
 {
 	char typed[sizeof(composer->chunks)];
 	composer_kana(composer, 0, composer->len, typed, sizeof(typed));
+	/* Not suggested, as it can be committed as is */
+	char displayed[sizeof(composer->chunks)];
+	composer_text(composer, 0, composer->len, displayed, sizeof(displayed));
 
 	int num = 0;
 	for (int i = history->num_entries - 1; i >= 0 && num < SUGGESTIONS_MAX; i--) {
 		const struct history_entry *entry = &history->entries[i];
-		if (composer_may_become(composer, entry->reading) && strcmp(entry->surface, typed)) {
+		if (composer_may_become(composer, entry->reading)
+				&& strcmp(entry->surface, displayed)) {
 			add_suggestion(suggestions, &num, entry->reading, entry->surface);
 		}
 	}
@@ -158,7 +158,9 @@ suggest(const struct dict *dict, const struct history *history,
 		char reading[DICT_STRING_SIZE], surface[DICT_STRING_SIZE];
 		trie_string(&cand->table->readings, cand->reading, reading, sizeof(reading));
 		dict_surface(cand->table, cand->surface, surface);
-		add_suggestion(suggestions, &num, reading, surface);
+		if (strcmp(surface, displayed)) {
+			add_suggestion(suggestions, &num, reading, surface);
+		}
 	}
 	free(list.candidates);
 	return num;

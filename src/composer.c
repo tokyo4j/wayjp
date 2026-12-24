@@ -30,18 +30,39 @@ insert_chunk(struct composer *c, struct chunk chunk)
 	c->len++;
 }
 
-/* Inserts text in fullwidth, one chunk per character. raw goes to the first one. */
+/* Converts the kana of the chunk into its displayed text */
 static void
-insert(struct composer *c, const char *text, const char *raw)
+set_chunk_text(struct chunk *chunk, enum input_mode mode)
+{
+	switch (mode) {
+	case MODE_HIRAGANA:
+		strcpy(chunk->text, chunk->kana);
+		break;
+	case MODE_KATAKANA:
+		to_katakana(chunk->text, sizeof(chunk->text), chunk->kana);
+		break;
+	case MODE_HALF_KATAKANA:
+		to_halfwidth(chunk->text, sizeof(chunk->text), chunk->kana);
+		break;
+	case MODE_ALPHANUMERIC:
+		assert(false);
+		break;
+	}
+}
+
+/* Inserts kana in fullwidth, one chunk per character. raw goes to the first one. */
+static void
+insert(struct composer *c, const char *kana, const char *raw)
 {
 	char fullwidth[64];
-	to_fullwidth(fullwidth, sizeof(fullwidth), text);
+	to_fullwidth(fullwidth, sizeof(fullwidth), kana);
 	const char *p = fullwidth;
 	while (*p) {
 		const char *start = p;
 		utf8_next(&p);
 		struct chunk chunk = {0};
 		memcpy(chunk.kana, start, p - start);
+		set_chunk_text(&chunk, c->mode);
 		assert(strlen(raw) < sizeof(chunk.raw));
 		strcpy(chunk.raw, raw);
 		raw = "";
@@ -113,6 +134,16 @@ composer_flush_kana(struct composer *c)
 	composer_flush(c);
 }
 
+void
+composer_set_mode(struct composer *c, enum input_mode mode)
+{
+	composer_flush(c);
+	for (int i = 0; i < c->len; i++) {
+		c->chunks[i].temporary_latin = false;
+	}
+	c->mode = mode;
+}
+
 static bool
 is_upper(char ch)
 {
@@ -123,12 +154,11 @@ is_upper(char ch)
 static bool
 is_latin_input(const struct composer *c, char ch)
 {
-	if (is_upper(ch)) {
+	if (c->mode == MODE_ALPHANUMERIC || is_upper(ch)) {
 		return true;
 	}
-	/* Kana and fullwidth characters are not ASCII */
 	if (c->pending[0] != '\0' || c->cursor == 0
-			|| (unsigned char)c->chunks[c->cursor - 1].kana[0] >= 0x80) {
+			|| !c->chunks[c->cursor - 1].temporary_latin) {
 		return false;
 	}
 	/* A lowercase letter after an acronym is romaji, e.g. "NHKno" is "NHKの" */
@@ -143,7 +173,12 @@ composer_input(struct composer *c, char ch)
 {
 	if (is_latin_input(c, ch)) {
 		composer_flush(c);
-		insert_chunk(c, (struct chunk){.kana = {ch}, .raw = {ch}});
+		insert_chunk(c, (struct chunk){
+			.kana = {ch},
+			.text = {ch},
+			.raw = {ch},
+			.temporary_latin = c->mode != MODE_ALPHANUMERIC,
+		});
 		return;
 	}
 
@@ -247,6 +282,15 @@ composer_kana(const struct composer *c, int begin, int end, char *dst, size_t si
 }
 
 void
+composer_text(const struct composer *c, int begin, int end, char *dst, size_t size)
+{
+	dst[0] = '\0';
+	for (int i = begin; i < end; i++) {
+		str_append(dst, size, c->chunks[i].text);
+	}
+}
+
+void
 composer_raw(const struct composer *c, int begin, int end, char *dst, size_t size)
 {
 	dst[0] = '\0';
@@ -258,10 +302,10 @@ composer_raw(const struct composer *c, int begin, int end, char *dst, size_t siz
 void
 composer_preedit(const struct composer *c, char *dst, size_t size, int *cursor)
 {
-	composer_kana(c, 0, c->cursor, dst, size);
+	composer_text(c, 0, c->cursor, dst, size);
 	str_append(dst, size, c->pending);
 	*cursor = strlen(dst);
 	for (int i = c->cursor; i < c->len; i++) {
-		str_append(dst, size, c->chunks[i].kana);
+		str_append(dst, size, c->chunks[i].text);
 	}
 }

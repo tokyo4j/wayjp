@@ -17,6 +17,11 @@ enum command {
 	CMD_NONE,
 	CMD_IME_ON,
 	CMD_IME_OFF,
+	/* These also turn on the IME */
+	CMD_MODE_HIRAGANA,
+	CMD_MODE_KATAKANA,
+	CMD_SWITCH_KANA_MODE,
+	CMD_TOGGLE_ALPHANUMERIC,
 	CMD_INSERT_SPACE,
 	CMD_INSERT_HALF_SPACE,
 	CMD_BACKSPACE,
@@ -30,6 +35,7 @@ enum command {
 	CMD_CANCEL,
 	CMD_CANCEL_CONVERSION,
 	CMD_CONVERT,
+	CMD_CONVERT_OR_SPACE,
 	CMD_CONVERT_NEXT,
 	CMD_CONVERT_PREV,
 	CMD_SELECT_SUGGESTION,
@@ -65,13 +71,23 @@ struct binding {
 static const struct binding bindings[] = {
 	{STATE_OFF, 0, XKB_KEY_Zenkaku_Hankaku, CMD_IME_ON},
 	{STATE_OFF, 0, XKB_KEY_Kanji, CMD_IME_ON},
-	{STATE_OFF, 0, XKB_KEY_Hiragana_Katakana, CMD_IME_ON},
+	{STATE_OFF, 0, XKB_KEY_Hiragana_Katakana, CMD_MODE_HIRAGANA},
+	{STATE_OFF, 0, XKB_KEY_Hiragana, CMD_MODE_HIRAGANA},
+	{STATE_OFF, S, XKB_KEY_Hiragana_Katakana, CMD_MODE_KATAKANA},
+	{STATE_OFF, 0, XKB_KEY_Katakana, CMD_MODE_KATAKANA},
 	{STATE_OFF, 0, XKB_KEY_Eisu_toggle, CMD_IME_ON},
 	{STATE_OFF, A, XKB_KEY_grave, CMD_IME_ON},
 
 	{STATE_PRECOMPOSITION, 0, XKB_KEY_Zenkaku_Hankaku, CMD_IME_OFF},
 	{STATE_PRECOMPOSITION, 0, XKB_KEY_Kanji, CMD_IME_OFF},
 	{STATE_PRECOMPOSITION, A, XKB_KEY_grave, CMD_IME_OFF},
+	{STATE_PRECOMPOSITION, 0, XKB_KEY_Hiragana_Katakana, CMD_MODE_HIRAGANA},
+	{STATE_PRECOMPOSITION, 0, XKB_KEY_Hiragana, CMD_MODE_HIRAGANA},
+	{STATE_PRECOMPOSITION, S, XKB_KEY_Hiragana_Katakana, CMD_MODE_KATAKANA},
+	{STATE_PRECOMPOSITION, 0, XKB_KEY_Katakana, CMD_MODE_KATAKANA},
+	{STATE_PRECOMPOSITION, 0, XKB_KEY_Eisu_toggle, CMD_TOGGLE_ALPHANUMERIC},
+	{STATE_PRECOMPOSITION, 0, XKB_KEY_Muhenkan, CMD_SWITCH_KANA_MODE},
+	{STATE_PRECOMPOSITION, S, XKB_KEY_Muhenkan, CMD_TOGGLE_ALPHANUMERIC},
 	{STATE_PRECOMPOSITION, 0, XKB_KEY_space, CMD_INSERT_SPACE},
 	{STATE_PRECOMPOSITION, C | S, XKB_KEY_space, CMD_INSERT_SPACE},
 	{STATE_PRECOMPOSITION, S, XKB_KEY_space, CMD_INSERT_HALF_SPACE},
@@ -79,6 +95,11 @@ static const struct binding bindings[] = {
 	{STATE_COMPOSITION, 0, XKB_KEY_Zenkaku_Hankaku, CMD_IME_OFF},
 	{STATE_COMPOSITION, 0, XKB_KEY_Kanji, CMD_IME_OFF},
 	{STATE_COMPOSITION, A, XKB_KEY_grave, CMD_IME_OFF},
+	{STATE_COMPOSITION, 0, XKB_KEY_Hiragana_Katakana, CMD_MODE_HIRAGANA},
+	{STATE_COMPOSITION, 0, XKB_KEY_Hiragana, CMD_MODE_HIRAGANA},
+	{STATE_COMPOSITION, S, XKB_KEY_Hiragana_Katakana, CMD_MODE_KATAKANA},
+	{STATE_COMPOSITION, 0, XKB_KEY_Katakana, CMD_MODE_KATAKANA},
+	{STATE_COMPOSITION, 0, XKB_KEY_Eisu_toggle, CMD_TOGGLE_ALPHANUMERIC},
 	{STATE_COMPOSITION, 0, XKB_KEY_BackSpace, CMD_BACKSPACE},
 	{STATE_COMPOSITION, S, XKB_KEY_BackSpace, CMD_BACKSPACE},
 	{STATE_COMPOSITION, C, XKB_KEY_BackSpace, CMD_BACKSPACE},
@@ -112,8 +133,8 @@ static const struct binding bindings[] = {
 	{STATE_COMPOSITION, 0, XKB_KEY_Escape, CMD_CANCEL},
 	{STATE_COMPOSITION, S, XKB_KEY_Escape, CMD_CANCEL},
 	{STATE_COMPOSITION, C, XKB_KEY_z, CMD_CANCEL},
-	{STATE_COMPOSITION, 0, XKB_KEY_space, CMD_CONVERT},
-	{STATE_COMPOSITION, S, XKB_KEY_space, CMD_CONVERT},
+	{STATE_COMPOSITION, 0, XKB_KEY_space, CMD_CONVERT_OR_SPACE},
+	{STATE_COMPOSITION, S, XKB_KEY_space, CMD_CONVERT_OR_SPACE},
 	{STATE_COMPOSITION, 0, XKB_KEY_Henkan, CMD_CONVERT},
 	{STATE_COMPOSITION, 0, XKB_KEY_F6, CMD_TO_HIRAGANA},
 	{STATE_COMPOSITION, C, XKB_KEY_u, CMD_TO_HIRAGANA},
@@ -134,6 +155,11 @@ static const struct binding bindings[] = {
 	{STATE_CONVERSION, 0, XKB_KEY_Zenkaku_Hankaku, CMD_IME_OFF},
 	{STATE_CONVERSION, 0, XKB_KEY_Kanji, CMD_IME_OFF},
 	{STATE_CONVERSION, A, XKB_KEY_grave, CMD_IME_OFF},
+	{STATE_CONVERSION, 0, XKB_KEY_Hiragana_Katakana, CMD_MODE_HIRAGANA},
+	{STATE_CONVERSION, 0, XKB_KEY_Hiragana, CMD_MODE_HIRAGANA},
+	{STATE_CONVERSION, S, XKB_KEY_Hiragana_Katakana, CMD_MODE_KATAKANA},
+	{STATE_CONVERSION, 0, XKB_KEY_Katakana, CMD_MODE_KATAKANA},
+	{STATE_CONVERSION, 0, XKB_KEY_Eisu_toggle, CMD_TOGGLE_ALPHANUMERIC},
 	{STATE_CONVERSION, 0, XKB_KEY_BackSpace, CMD_CANCEL_CONVERSION},
 	{STATE_CONVERSION, S, XKB_KEY_BackSpace, CMD_CANCEL_CONVERSION},
 	{STATE_CONVERSION, C, XKB_KEY_BackSpace, CMD_CANCEL_CONVERSION},
@@ -437,7 +463,7 @@ commit_all(struct engine *e)
 	} else {
 		char text[TEXT_MAX];
 		composer_flush(&e->composer);
-		composer_kana(&e->composer, 0, e->composer.len, text, sizeof(text));
+		composer_text(&e->composer, 0, e->composer.len, text, sizeof(text));
 		str_append(e->commit, sizeof(e->commit), text);
 	}
 	engine_reset(e);
@@ -503,6 +529,40 @@ move_focus(struct engine *e, int focus)
 }
 
 static void
+set_mode(struct engine *e, enum input_mode mode)
+{
+	e->enabled = true;
+	composer_set_mode(&e->composer, mode);
+}
+
+/* Cycles through the kana modes, starting from hiragana if in the alphanumeric mode */
+static void
+switch_kana_mode(struct engine *e)
+{
+	switch (e->composer.mode) {
+	case MODE_HIRAGANA:
+		set_mode(e, MODE_KATAKANA);
+		break;
+	case MODE_KATAKANA:
+		set_mode(e, MODE_HALF_KATAKANA);
+		break;
+	case MODE_HALF_KATAKANA:
+	case MODE_ALPHANUMERIC:
+		set_mode(e, MODE_HIRAGANA);
+		break;
+	}
+}
+
+/* Inserts a space as wide as the characters of the mode */
+static void
+insert_space(struct engine *e)
+{
+	enum input_mode mode = e->composer.mode;
+	bool fullwidth = mode == MODE_HIRAGANA || mode == MODE_KATAKANA;
+	str_append(e->commit, sizeof(e->commit), fullwidth ? "　" : " ");
+}
+
+static void
 run_command(struct engine *e, enum command command)
 {
 	switch (command) {
@@ -516,8 +576,21 @@ run_command(struct engine *e, enum command command)
 		commit_all(e);
 		e->enabled = false;
 		break;
+	case CMD_MODE_HIRAGANA:
+		set_mode(e, MODE_HIRAGANA);
+		break;
+	case CMD_MODE_KATAKANA:
+		set_mode(e, MODE_KATAKANA);
+		break;
+	case CMD_SWITCH_KANA_MODE:
+		switch_kana_mode(e);
+		break;
+	case CMD_TOGGLE_ALPHANUMERIC:
+		set_mode(e, e->composer.mode == MODE_ALPHANUMERIC
+			? MODE_HIRAGANA : MODE_ALPHANUMERIC);
+		break;
 	case CMD_INSERT_SPACE:
-		str_append(e->commit, sizeof(e->commit), "　");
+		insert_space(e);
 		break;
 	case CMD_INSERT_HALF_SPACE:
 		str_append(e->commit, sizeof(e->commit), " ");
@@ -559,6 +632,13 @@ run_command(struct engine *e, enum command command)
 		break;
 	case CMD_CONVERT:
 		start_conversion(e, false);
+		break;
+	case CMD_CONVERT_OR_SPACE:
+		if (e->composer.mode == MODE_ALPHANUMERIC) {
+			composer_input(&e->composer, ' ');
+		} else {
+			start_conversion(e, false);
+		}
 		break;
 	case CMD_CONVERT_NEXT:
 		move_candidate(e, 1);
@@ -703,4 +783,24 @@ engine_candidates(const struct engine *e)
 		return e->num_suggestions > 0 ? &e->segs[0] : NULL;
 	}
 	return e->show_candidates ? &e->segs[e->focus] : NULL;
+}
+
+const char *
+engine_mode_label(const struct engine *e)
+{
+	if (!e->enabled) {
+		return "A";
+	}
+	switch (e->composer.mode) {
+	case MODE_HIRAGANA:
+		return "あ";
+	case MODE_KATAKANA:
+		return "ア";
+	case MODE_HALF_KATAKANA:
+		return "_ｱ";
+	case MODE_ALPHANUMERIC:
+		return "_A";
+	}
+	assert(false);
+	return NULL;
 }

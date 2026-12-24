@@ -63,5 +63,7 @@ bool engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers);
 void engine_preedit(const struct engine *e, struct preedit *preedit);
 /* The segment whose candidates are shown, or NULL */
 const struct segment *engine_candidates(const struct engine *e);
+/* Unique label of the input mode, or of the IME being off */
+const char *engine_mode_label(const struct engine *e);
 
 #endif

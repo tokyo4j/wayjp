@@ -130,15 +130,16 @@ process_key(struct wayjp *wayjp, uint32_t key)
 		return false;
 	}
 
-	bool was_enabled = engine->enabled;
+	const char *old_mode = engine_mode_label(engine);
 	bool handled = engine_key(engine, sym, engine_modifiers(wayjp->xkb_state));
 	/* An unhandled key may commit the composition, which precedes the key */
 	if (handled || engine->commit[0] != '\0') {
 		send_text(wayjp);
 	}
 
-	if (engine->enabled != was_enabled) {
-		popup_show_mode(&wayjp->popup, engine->enabled ? "あ" : "A");
+	const char *mode = engine_mode_label(engine);
+	if (strcmp(mode, old_mode)) {
+		popup_show_mode(&wayjp->popup, mode);
 		set_timer(wayjp->mode_fd, MODE_DURATION, 0);
 	} else {
 		popup_show_candidates(&wayjp->popup, engine_candidates(engine));

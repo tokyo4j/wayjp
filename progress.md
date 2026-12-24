@@ -36,7 +36,12 @@ Other gaps compared to fcitx5/mozc, in no particular order.
 Conversion:
 
 - [x] Date and time candidates, e.g. for `kyou` and `ima`
-- [ ] Persistent katakana and alphanumeric modes
+- [x] Persistent katakana and alphanumeric modes
+  - Hiragana/Katakana key: hiragana, or katakana with Shift.
+  - Muhenkan before typing: cycles through hiragana, katakana and halfwidth
+    katakana.
+  - Eisu (Caps Lock), or Shift+Muhenkan before typing: toggles the alphanumeric
+    mode, where Space inserts a space and Henkan converts.
 - [x] Collocation rules for ranking. mozc's public data only has 40 phrases,
       so they rarely apply.
 - [x] N-best paths for candidates
