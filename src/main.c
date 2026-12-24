@@ -52,6 +52,9 @@ struct wayjp {
 	int repeat_fd;
 	int32_t repeat_rate;   /* keys per second */
 	int32_t repeat_delay;  /* ms */
+	/* Arguments of the wl_keyboard.key event being repeated */
+	uint32_t repeat_serial;
+	uint32_t repeat_time;
 	uint32_t repeat_key;
 
 	int mode_fd;  /* timer to hide the mode from the popup */
@@ -176,8 +179,23 @@ static void
 handle_repeat(struct wayjp *wayjp)
 {
 	uint64_t expirations;
-	if (read(wayjp->repeat_fd, &expirations, sizeof(expirations)) == sizeof(expirations)) {
-		process_key(wayjp, wayjp->repeat_key);
+	if (read(wayjp->repeat_fd, &expirations, sizeof(expirations)) != sizeof(expirations)) {
+		return;
+	}
+	/*
+	 * The engine may stop handling the key while it is held, e.g. Backspace
+	 * after deleting the whole composition. The application then gets each
+	 * repeat as a new press, since not all of them repeat keys themselves.
+	 */
+	uint32_t key = wayjp->repeat_key;
+	if (!wayjp->consumed[key]) {
+		zwp_input_method_context_v1_key(wayjp->context, wayjp->repeat_serial,
+			wayjp->repeat_time, key, WL_KEYBOARD_KEY_STATE_RELEASED);
+	}
+	wayjp->consumed[key] = process_key(wayjp, key);
+	if (!wayjp->consumed[key]) {
+		zwp_input_method_context_v1_key(wayjp->context, wayjp->repeat_serial,
+			wayjp->repeat_time, key, WL_KEYBOARD_KEY_STATE_PRESSED);
 	}
 }
 
@@ -232,6 +250,8 @@ handle_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t t
 		wayjp->consumed[key] = process_key(wayjp, key);
 		if (wayjp->consumed[key] && wayjp->repeat_rate > 0
 				&& xkb_keymap_key_repeats(wayjp->keymap, key + 8)) {
+			wayjp->repeat_serial = serial;
+			wayjp->repeat_time = time;
 			wayjp->repeat_key = key;
 			set_timer(wayjp->repeat_fd, wayjp->repeat_delay, 1000 / wayjp->repeat_rate);
 		}
