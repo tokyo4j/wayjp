@@ -90,6 +90,7 @@ engine_src = [dict_data, files(
   'src/bit_vector.c',
   'src/composer.c',
   'src/converter.c',
+  'src/date.c',
   'src/dict.c',
   'src/dict_builder.c',
   'src/engine.c',

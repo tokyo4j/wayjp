@@ -392,7 +392,7 @@ commit_segment(struct engine *e, const struct segment *seg)
 {
 	const char *surface = segment_candidate(seg, seg->selected);
 	str_append(e->commit, sizeof(e->commit), surface);
-	if (e->sensitive) {
+	if (e->sensitive || seg->candidates[seg->selected].is_date) {
 		return;
 	}
 	if (e->num_suggestions > 0) {
@@ -412,6 +412,11 @@ commit_segment(struct engine *e, const struct segment *seg)
 static void
 record_phrase(struct engine *e)
 {
+	for (int i = 0; i < e->num_segs; i++) {
+		if (e->segs[i].candidates[e->segs[i].selected].is_date) {
+			return;
+		}
+	}
 	char reading[TEXT_MAX], surface[TEXT_MAX];
 	composer_kana(&e->composer, 0, e->composer.len, reading, sizeof(reading));
 	converted_text(e, surface, sizeof(surface));

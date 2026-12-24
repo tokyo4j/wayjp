@@ -10,6 +10,11 @@
 #define CANDIDATES_RESERVED 8
 #define CANDIDATE_POOL_RESERVED 3072
 
+struct candidate_text {
+	int offset;    /* into the pool */
+	bool is_date;  /* only valid now, so not to be recorded in the history */
+};
+
 /* A bunsetsu and its conversion candidates */
 struct segment {
 	int begin, end;  /* character offsets into the reading */
@@ -19,7 +24,7 @@ struct segment {
 	int cost;
 	int selected;  /* or -1 if none, for suggestions not selected yet */
 	int num_candidates;
-	int candidate_offsets[CANDIDATES_MAX];  /* into pool */
+	struct candidate_text candidates[CANDIDATES_MAX];
 	int pool_used;
 	char pool[CANDIDATE_POOL_SIZE];
 };

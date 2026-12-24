@@ -35,7 +35,7 @@ Other gaps compared to fcitx5/mozc, in no particular order.
 
 Conversion:
 
-- [ ] Date and time candidates, e.g. for `kyou` and `ima`
+- [x] Date and time candidates, e.g. for `kyou` and `ima`
 - [ ] Persistent katakana and alphanumeric modes
 - [ ] Collocation rules for ranking
 - [ ] N-best paths for candidates. Currently they only replace the first word

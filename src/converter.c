@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "converter.h"
+#include "date.h"
 #include "kana.h"
 #include "number.h"
 
@@ -15,7 +16,8 @@
 #define UNKNOWN_COST 12000
 /* Word cost of a generated number, which competes with words like "三重苦" */
 #define NUMBER_COST 5000
-/* Symbols and emoji are offered after these numbers of candidates */
+/* Dates, symbols and emoji are offered after these numbers of candidates */
+#define DATE_POSITION 3
 #define SYMBOL_POSITION 3
 #define EMOJI_POSITION 6
 /* The number of them offered there, leaving the rest to the end */
@@ -236,7 +238,7 @@ is_segment_boundary(const struct dict *dict, const struct node *left, const stru
 }
 
 static void
-add_candidate(struct segment *seg, const char *prefix, const char *suffix)
+add_candidate(struct segment *seg, const char *prefix, const char *suffix, bool is_date)
 {
 	size_t prefix_len = strlen(prefix);
 	for (int i = 0; i < seg->num_candidates; i++) {
@@ -252,14 +254,17 @@ add_candidate(struct segment *seg, const char *prefix, const char *suffix)
 	char *dst = seg->pool + seg->pool_used;
 	memcpy(dst, prefix, prefix_len);
 	strcpy(dst + prefix_len, suffix);
-	seg->candidate_offsets[seg->num_candidates++] = seg->pool_used;
+	seg->candidates[seg->num_candidates++] = (struct candidate_text){
+		.offset = seg->pool_used,
+		.is_date = is_date,
+	};
 	seg->pool_used += len;
 }
 
 void
 segment_add_candidate(struct segment *seg, const char *text)
 {
-	add_candidate(seg, text, "");
+	add_candidate(seg, text, "", false);
 }
 
 void
@@ -267,10 +272,9 @@ segment_promote_candidate(struct segment *seg, const char *text)
 {
 	for (int i = 0; i < seg->num_candidates; i++) {
 		if (!strcmp(segment_candidate(seg, i), text)) {
-			int offset = seg->candidate_offsets[i];
-			memmove(&seg->candidate_offsets[1], &seg->candidate_offsets[0],
-				i * sizeof(seg->candidate_offsets[0]));
-			seg->candidate_offsets[0] = offset;
+			struct candidate_text candidate = seg->candidates[i];
+			memmove(&seg->candidates[1], &seg->candidates[0], i * sizeof(candidate));
+			seg->candidates[0] = candidate;
 			return;
 		}
 	}
@@ -280,7 +284,7 @@ const char *
 segment_candidate(const struct segment *seg, int index)
 {
 	assert(index >= 0 && index < seg->num_candidates);
-	return seg->pool + seg->candidate_offsets[index];
+	return seg->pool + seg->candidates[index].offset;
 }
 
 /* Adds the words read as reading[begin..end) followed by suffix */
@@ -369,8 +373,8 @@ add_word_candidate(struct segment *seg, const char *reading, const int *offsets,
 			const char *rest = text + strlen(number.kanji);
 			char fullwidth[sizeof(number.arabic) * 3];
 			to_fullwidth(fullwidth, sizeof(fullwidth), number.arabic);
-			add_candidate(seg, number.arabic, rest);
-			add_candidate(seg, fullwidth, rest);
+			add_candidate(seg, number.arabic, rest, false);
+			add_candidate(seg, fullwidth, rest, false);
 			return;
 		}
 	}
@@ -420,8 +424,9 @@ add_symbols(struct segment *seg, const struct dict_table *table, const char *rea
  * Fills the candidates of a segment whose best path is nodes[0..num_nodes).
  * The first node is the content word and the rest are its suffix (particles,
  * auxiliary verbs etc.). Candidates replace the content word or the whole
- * segment with dictionary words, ranked by the costs in this context, or the
- * whole segment with symbols, emoji and single kanji.
+ * segment with dictionary words, ranked by the costs in this context, the
+ * content word with dates, or the whole segment with symbols, emoji and single
+ * kanji.
  */
 static void
 fill_candidates(struct segment *seg, const struct dict *dict, const char *reading,
@@ -470,6 +475,14 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 	struct range found_emoji = find_symbols(emoji, seg_reading);
 	int max_position = found_emoji.begin < found_emoji.end ? EMOJI_POSITION : CANDIDATES_MAX;
 	int next = 0;
+	for (; next < num_cands && seg->num_candidates < DATE_POSITION; next++) {
+		add_scored_candidate(seg, reading, offsets, &cands[next]);
+	}
+	struct date_texts dates;
+	date_find(&dates, reading + offsets[seg->begin], offsets[nodes[0].end] - offsets[seg->begin]);
+	for (int i = 0; i < dates.num; i++) {
+		add_candidate(seg, dates.texts[i], suffix, true);
+	}
 	for (; next < num_cands && !is_full(seg); next++) {
 		if (seg->num_candidates >= max_position
 				|| (seg->num_candidates >= SYMBOL_POSITION
