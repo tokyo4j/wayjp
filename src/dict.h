@@ -10,17 +10,33 @@
  * in the executable. Layout:
  *
  *   struct dict_header
- *   struct dict_reading readings[num_readings]  (sorted by key)
- *   struct dict_entry entries[num_entries]      (grouped by reading, sorted by cost)
+ *   struct dict_reading readings[]              (of each table, sorted by key)
+ *   struct dict_entry entries[]                 (of each table, grouped by reading,
+ *                                                sorted by cost)
  *   int16_t connection[num_ids * num_ids]       (indexed by [rid][lid])
  *   uint8_t boundary[(num_ids * num_ids + 7) / 8] (bitmap indexed by [rid][lid])
  *   char strings[strings_size]                  (NUL-terminated strings)
  */
 
+enum dict_table_type {
+	/* Words that sentences are converted into */
+	DICT_SYSTEM,
+	DICT_USER,  /* empty unless loaded by user_dict_init() */
+	DICT_NUM_WORD_TABLES,
+	/*
+	 * Characters only offered as candidates, whose entries have no POS or
+	 * cost. ASCII characters in their readings are in fullwidth.
+	 */
+	DICT_SYMBOL = DICT_NUM_WORD_TABLES,
+	DICT_EMOJI,
+	DICT_SINGLE_KANJI,  /* and rare symbols */
+	DICT_NUM_TABLES,
+};
+
 struct dict_header {
 	uint32_t num_ids;
-	uint32_t num_readings;
-	uint32_t num_entries;
+	uint32_t num_readings[DICT_NUM_TABLES];
+	uint32_t num_entries[DICT_NUM_TABLES];
 	uint32_t strings_size;
 	/* POS id of general nouns, used for unknown characters and user words */
 	uint32_t unknown_id;
@@ -31,7 +47,7 @@ struct dict_header {
 
 struct dict_reading {
 	uint32_t key;    /* offset into strings */
-	uint32_t first;  /* index into entries */
+	uint32_t first;  /* index into entries of the table */
 	uint32_t count;
 };
 
@@ -42,18 +58,12 @@ struct dict_entry {
 	uint16_t padding;
 };
 
-/* Words indexed by reading */
+/* Words or characters indexed by reading */
 struct dict_table {
 	uint32_t num_readings;
 	const struct dict_reading *readings;
 	const struct dict_entry *entries;
 	const char *strings;
-};
-
-enum dict_table_type {
-	DICT_SYSTEM,
-	DICT_USER,  /* empty unless loaded by user_dict_init() */
-	DICT_NUM_TABLES,
 };
 
 struct dict {

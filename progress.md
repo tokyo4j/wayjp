@@ -18,7 +18,7 @@ Planned features, in order. See `refs/mozc` for how mozc implements them.
 - [x] **4. User dictionary**
   - Load `reading → surface` lines from `~/.config/wayjp/dictionary.tsv` at
     startup, and add them to the lattice in `viterbi()` as nouns.
-- [ ] **5. Symbols, emoji and single kanji**
+- [x] **5. Symbols, emoji and single kanji**
   - Compile mozc's tables into the dictionary with `mkdict`, so that e.g.
     `yajirusi` offers `→`.
 - [ ] **6. Suggestions**

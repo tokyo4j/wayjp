@@ -19,7 +19,7 @@ enum row_style {
 };
 
 struct row {
-	char text[CANDIDATE_POOL_SIZE];
+	char text[TEXT_MAX];
 	enum row_style style;
 };
 

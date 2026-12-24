@@ -4,8 +4,8 @@
 #include "dict.h"
 
 #define READING_MAX 64  /* in characters */
-#define CANDIDATES_MAX 64
-#define CANDIDATE_POOL_SIZE 8192
+#define CANDIDATES_MAX 1024
+#define CANDIDATE_POOL_SIZE 32768
 /* Room convert() leaves for candidates added by the caller */
 #define CANDIDATES_RESERVED 8
 #define CANDIDATE_POOL_RESERVED 3072

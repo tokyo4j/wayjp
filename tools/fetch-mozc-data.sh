@@ -9,4 +9,5 @@ cd "$(dirname "$0")/../data/mozc"
 curl --fail --location --compressed --parallel --remote-name-all \
 	"https://raw.githubusercontent.com/google/mozc/$commit/{LICENSE,src/data/rules/segmenter.def}" \
 	"https://raw.githubusercontent.com/google/mozc/$commit/src/data/dictionary_oss/{id.def,connection_single_column.txt}" \
-	"https://raw.githubusercontent.com/google/mozc/$commit/src/data/dictionary_oss/dictionary0[0-9].txt"
+	"https://raw.githubusercontent.com/google/mozc/$commit/src/data/dictionary_oss/dictionary0[0-9].txt" \
+	"https://raw.githubusercontent.com/google/mozc/$commit/src/data/{symbol/symbol,emoji/emoji_data,single_kanji/single_kanji}.tsv"

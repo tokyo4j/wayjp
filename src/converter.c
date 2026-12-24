@@ -16,6 +16,11 @@
 /* Word cost of a generated number, which competes with words like "三重苦" */
 #define NUMBER_COST 5000
 #define BOS_EOS_ID 0
+/* Symbols and emoji are offered after this number of candidates */
+#define SYMBOL_POSITION 3
+/* The number of them offered there, leaving the rest to the end */
+#define PROMOTED_SYMBOLS 6
+#define PROMOTED_EMOJI 3
 
 struct node {
 	int begin, end;  /* character offsets */
@@ -95,7 +100,7 @@ viterbi(const struct dict *dict, const char *reading, const int *offsets,
 		int num_digits = span(reading + offsets[b], end - b, is_fullwidth_digit);
 		int num_latin = span(reading + offsets[b], end - b, is_ascii);
 		for (int e = b + 1; e <= end; e++) {
-			for (int t = 0; t < DICT_NUM_TABLES; t++) {
+			for (int t = 0; t < DICT_NUM_WORD_TABLES; t++) {
 				const struct dict_table *table = &dict->tables[t];
 				const struct dict_reading *r = dict_find(table,
 					reading + offsets[b], offsets[e] - offsets[b]);
@@ -247,7 +252,7 @@ add_scored(struct candidate **cands, int *num, const struct dict *dict,
 		const char *reading, const int *offsets, int begin, int end,
 		const char *suffix, uint16_t prev_rid, uint16_t next_lid)
 {
-	for (int t = 0; t < DICT_NUM_TABLES; t++) {
+	for (int t = 0; t < DICT_NUM_WORD_TABLES; t++) {
 		const struct dict_table *table = &dict->tables[t];
 		const struct dict_reading *r = dict_find(table, reading + offsets[begin],
 			offsets[end] - offsets[begin]);
@@ -320,11 +325,50 @@ add_word_candidate(struct segment *seg, const char *reading, const int *offsets,
 	}
 }
 
+static void
+add_scored_candidate(struct segment *seg, const char *reading, const int *offsets,
+		const struct candidate *cand)
+{
+	char text[1024] = "";
+	str_append(text, sizeof(text), cand->surface);
+	str_append(text, sizeof(text), cand->suffix);
+	add_word_candidate(seg, reading, offsets, cand->content_end, text);
+}
+
+/* Whether only the room for candidates added by the caller is left */
+static bool
+is_full(const struct segment *seg)
+{
+	return seg->num_candidates >= CANDIDATES_MAX - CANDIDATES_RESERVED
+		|| seg->pool_used >= CANDIDATE_POOL_SIZE - CANDIDATE_POOL_RESERVED;
+}
+
+/* Finds the symbols etc. for a NUL-terminated reading, or returns NULL. */
+static const struct dict_reading *
+find_symbols(const struct dict_table *table, const char *reading)
+{
+	char key[READING_MAX * 4 + 1];
+	to_fullwidth(key, sizeof(key), reading);
+	return dict_find(table, key, strlen(key));
+}
+
+/* Adds up to max symbols etc. that are not in the candidates yet. */
+static void
+add_symbols(struct segment *seg, const struct dict_table *table, const char *reading, int max)
+{
+	const struct dict_reading *r = find_symbols(table, reading);
+	int limit = seg->num_candidates + max;
+	for (uint32_t i = 0; r && i < r->count && seg->num_candidates < limit && !is_full(seg); i++) {
+		segment_add_candidate(seg, table->strings + table->entries[r->first + i].surface);
+	}
+}
+
 /*
  * Fills the candidates of a segment whose best path is nodes[0..num_nodes).
  * The first node is the content word and the rest are its suffix (particles,
  * auxiliary verbs etc.). Candidates replace the content word or the whole
- * segment with dictionary words, ranked by the costs in this context.
+ * segment with dictionary words, ranked by the costs in this context, or the
+ * whole segment with symbols, emoji and single kanji.
  */
 static void
 fill_candidates(struct segment *seg, const struct dict *dict, const char *reading,
@@ -356,14 +400,23 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 	if (num_cands > 0) {
 		qsort(cands, num_cands, sizeof(*cands), compare_candidates);
 	}
-	for (int i = 0; i < num_cands
-			&& seg->num_candidates < CANDIDATES_MAX - CANDIDATES_RESERVED
-			&& seg->pool_used < CANDIDATE_POOL_SIZE - CANDIDATE_POOL_RESERVED; i++) {
-		text[0] = '\0';
-		str_append(text, sizeof(text), cands[i].surface);
-		str_append(text, sizeof(text), cands[i].suffix);
-		add_word_candidate(seg, reading, offsets, cands[i].content_end, text);
+
+	char seg_reading[READING_MAX * 4 + 1] = "";
+	memcpy(seg_reading, reading + offsets[seg->begin], offsets[seg->end] - offsets[seg->begin]);
+	const struct dict_table *symbols = &dict->tables[DICT_SYMBOL];
+	const struct dict_table *emoji = &dict->tables[DICT_EMOJI];
+	int next = 0;
+	for (; next < num_cands && seg->num_candidates < SYMBOL_POSITION; next++) {
+		add_scored_candidate(seg, reading, offsets, &cands[next]);
 	}
+	add_symbols(seg, symbols, seg_reading, PROMOTED_SYMBOLS);
+	add_symbols(seg, emoji, seg_reading, PROMOTED_EMOJI);
+	for (; next < num_cands && !is_full(seg); next++) {
+		add_scored_candidate(seg, reading, offsets, &cands[next]);
+	}
+	add_symbols(seg, symbols, seg_reading, CANDIDATES_MAX);
+	add_symbols(seg, emoji, seg_reading, CANDIDATES_MAX);
+	add_symbols(seg, &dict->tables[DICT_SINGLE_KANJI], seg_reading, CANDIDATES_MAX);
 	free(cands);
 }
 
@@ -378,6 +431,13 @@ convert(const struct dict *dict, const char *reading, int begin, uint16_t prev_r
 		offsets[len++] = p - reading;
 	}
 	offsets[len] = strlen(reading);
+
+	/* Keep a reading of symbols together, e.g. "ー＞" for "→" */
+	if (num_fixed == 0 && find_symbols(&dict->tables[DICT_SYMBOL], reading + offsets[begin])) {
+		segs[0].begin = begin;
+		segs[0].end = len;
+		num_fixed = 1;
+	}
 
 	/* The best path and the segment each node belongs to */
 	struct node path[READING_MAX];

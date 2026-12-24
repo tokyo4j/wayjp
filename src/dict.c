@@ -15,13 +15,23 @@ dict_init(struct dict *dict)
 		.arabic_number_id = header->arabic_number_id,
 		.kanji_number_id = header->kanji_number_id,
 	};
-	struct dict_table *table = &dict->tables[DICT_SYSTEM];
-	table->num_readings = header->num_readings;
-	table->readings = (const struct dict_reading *)(header + 1);
-	table->entries = (const struct dict_entry *)(table->readings + header->num_readings);
-	dict->connection = (const int16_t *)(table->entries + header->num_entries);
+
+	const struct dict_reading *readings = (const struct dict_reading *)(header + 1);
+	for (int t = 0; t < DICT_NUM_TABLES; t++) {
+		dict->tables[t].num_readings = header->num_readings[t];
+		dict->tables[t].readings = readings;
+		readings += header->num_readings[t];
+	}
+	const struct dict_entry *entries = (const struct dict_entry *)readings;
+	for (int t = 0; t < DICT_NUM_TABLES; t++) {
+		dict->tables[t].entries = entries;
+		entries += header->num_entries[t];
+	}
+	dict->connection = (const int16_t *)entries;
 	dict->boundary = (const uint8_t *)(dict->connection + matrix_size);
-	table->strings = (const char *)(dict->boundary + (matrix_size + 7) / 8);
+	for (int t = 0; t < DICT_NUM_TABLES; t++) {
+		dict->tables[t].strings = (const char *)(dict->boundary + (matrix_size + 7) / 8);
+	}
 }
 
 static int

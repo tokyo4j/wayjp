@@ -2,7 +2,7 @@
  * Compiles mozc's dictionary data into the binary format described in
  * src/dict.h.
  *
- * Usage: mkdict OUTPUT ID_DEF SEGMENTER_DEF CONNECTION DICTIONARY...
+ * Usage: mkdict OUTPUT ID_DEF SEGMENTER_DEF CONNECTION SYMBOL EMOJI SINGLE_KANJI DICTIONARY...
  */
 #include <assert.h>
 #include <regex.h>
@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "dict.h"
+#include "kana.h"
 
 #define UNKNOWN_POS "名詞,一般,*,*,*,*,*"
 #define ARABIC_NUMBER_POS "名詞,数,アラビア数字,*,*,*,*"
@@ -20,6 +21,18 @@ struct word {
 	const char *surface;
 	uint16_t lid, rid;
 	int16_t cost;
+	uint32_t index;  /* in the order of input */
+};
+
+/* Words of a table */
+struct word_list {
+	struct word *words;
+	uint32_t len, cap;
+};
+
+struct string_pool {
+	char *data;
+	uint32_t size, cap;
 };
 
 static char *
@@ -187,29 +200,128 @@ read_segmenter(const char *path, char **pos_names, uint32_t num_ids)
 	return bitmap;
 }
 
+static void
+add_word(struct word_list *list, struct word word)
+{
+	if (list->len == list->cap) {
+		list->cap = list->cap ? list->cap * 2 : 1 << 16;
+		list->words = realloc(list->words, list->cap * sizeof(*list->words));
+	}
+	word.index = list->len;
+	list->words[list->len++] = word;
+}
+
+/*
+ * Splits the first num_fields tab-separated fields of line in place. Returns
+ * the rest of the line, or NULL if there are no more fields.
+ */
+static char *
+split_fields(char *line, char **fields, int num_fields)
+{
+	for (int i = 0; i < num_fields; i++) {
+		fields[i] = strsep(&line, "\t");
+		assert(fields[i]);
+	}
+	return line;
+}
+
 /* Reads dictionary lines "<reading>\t<lid>\t<rid>\t<cost>\t<surface>". */
 static void
-read_words(const char *path, struct word **words, uint32_t *num_words, uint32_t *cap)
+read_words(const char *path, struct word_list *list)
 {
 	char *text = read_file(path);
 	char *line;
 	while ((line = next_line(&text))) {
 		char *fields[5];
-		for (int i = 0; i < 5; i++) {
-			fields[i] = strsep(&line, "\t");
-			assert(fields[i]);
-		}
-		if (*num_words == *cap) {
-			*cap = *cap ? *cap * 2 : 1 << 16;
-			*words = realloc(*words, *cap * sizeof(**words));
-		}
-		(*words)[(*num_words)++] = (struct word){
+		split_fields(line, fields, 5);
+		add_word(list, (struct word){
 			.reading = fields[0],
 			.lid = atoi(fields[1]),
 			.rid = atoi(fields[2]),
 			.cost = atoi(fields[3]),
 			.surface = fields[4],
-		};
+		});
+	}
+}
+
+/* Adds surface for each of the space-separated readings. */
+static void
+add_character(struct word_list *list, const char *surface, char *readings)
+{
+	char *reading;
+	while ((reading = strsep(&readings, " "))) {
+		if (reading[0] == '\0') {
+			continue;
+		}
+		char fullwidth[256];
+		to_fullwidth(fullwidth, sizeof(fullwidth), reading);
+		add_word(list, (struct word){
+			.reading = strdup(fullwidth),
+			.surface = surface,
+		});
+	}
+}
+
+/* Whether a symbol is of a kind that mozc shows after other candidates */
+static bool
+is_rare_symbol(const char *description)
+{
+	static const char *const kinds[] = {
+		"ヒエログリフ", "変体仮名", "濁点付き仮名", "鼻濁音", "アイヌ語カナ",
+	};
+	for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+		if (strstr(description, kinds[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Reads lines "<pos>\t<symbol>\t<readings>[\t<description>...]" after a header. */
+static void
+read_symbols(const char *path, struct word_list *symbols, struct word_list *rare_symbols)
+{
+	char *text = read_file(path);
+	char *line = next_line(&text);
+	while ((line = next_line(&text))) {
+		char *fields[3];
+		const char *description = split_fields(line, fields, 3);
+		bool rare = description && is_rare_symbol(description);
+		add_character(rare ? rare_symbols : symbols, fields[1], fields[2]);
+	}
+}
+
+/* Reads lines "<code points>\t<emoji>\t<readings>...". */
+static void
+read_emoji(const char *path, struct word_list *list)
+{
+	char *text = read_file(path);
+	char *line;
+	while ((line = next_line(&text))) {
+		char *fields[3];
+		split_fields(line, fields, 3);
+		add_character(list, fields[1], fields[2]);
+	}
+}
+
+/* Reads lines "<reading>\t<kanji>...", where kanji are not separated. */
+static void
+read_single_kanji(const char *path, struct word_list *list)
+{
+	char *text = read_file(path);
+	char *line;
+	while ((line = next_line(&text))) {
+		char *fields[2];
+		split_fields(line, fields, 2);
+		const char *p = fields[1];
+		while (*p) {
+			const char *kanji = p;
+			utf8_next(&p);
+			add_word(list, (struct word){
+				.reading = fields[0],
+				.surface = strndup(kanji, p - kanji),
+			});
+		}
 	}
 }
 
@@ -221,29 +333,62 @@ compare_words(const void *a, const void *b)
 	if (ret) {
 		return ret;
 	}
-	return x->cost - y->cost;
+	if (x->cost != y->cost) {
+		return x->cost - y->cost;
+	}
+	return x->index < y->index ? -1 : 1;
 }
 
 /* Appends s to the string pool and returns its offset. */
 static uint32_t
-add_string(char **pool, uint32_t *size, uint32_t *cap, const char *s)
+add_string(struct string_pool *pool, const char *s)
 {
 	size_t len = strlen(s) + 1;
-	while (*size + len > *cap) {
-		*cap = *cap ? *cap * 2 : 1 << 20;
-		*pool = realloc(*pool, *cap);
+	while (pool->size + len > pool->cap) {
+		pool->cap = pool->cap ? pool->cap * 2 : 1 << 20;
+		pool->data = realloc(pool->data, pool->cap);
 	}
-	uint32_t offset = *size;
-	memcpy(*pool + offset, s, len);
-	*size += len;
+	uint32_t offset = pool->size;
+	memcpy(pool->data + offset, s, len);
+	pool->size += len;
 	return offset;
+}
+
+/* Fills readings and entries, and returns the number of readings. */
+static uint32_t
+build_table(struct word_list *list, struct dict_reading *readings,
+		struct dict_entry *entries, struct string_pool *strings)
+{
+	if (list->len == 0) {
+		return 0;
+	}
+	const struct word *words = list->words;
+	qsort(list->words, list->len, sizeof(*list->words), compare_words);
+	uint32_t num_readings = 0;
+	for (uint32_t i = 0; i < list->len; i++) {
+		if (i == 0 || strcmp(words[i - 1].reading, words[i].reading)) {
+			readings[num_readings++] = (struct dict_reading){
+				.key = add_string(strings, words[i].reading),
+				.first = i,
+			};
+		}
+		readings[num_readings - 1].count++;
+		entries[i] = (struct dict_entry){
+			.surface = add_string(strings, words[i].surface),
+			.lid = words[i].lid,
+			.rid = words[i].rid,
+			.cost = words[i].cost,
+		};
+	}
+	return num_readings;
 }
 
 int
 main(int argc, char **argv)
 {
-	if (argc < 6) {
-		fprintf(stderr, "usage: %s OUTPUT ID_DEF SEGMENTER_DEF CONNECTION DICTIONARY...\n", argv[0]);
+	if (argc < 9) {
+		fprintf(stderr, "usage: %s OUTPUT ID_DEF SEGMENTER_DEF CONNECTION "
+			"SYMBOL EMOJI SINGLE_KANJI DICTIONARY...\n", argv[0]);
 		return 1;
 	}
 
@@ -252,43 +397,37 @@ main(int argc, char **argv)
 	uint8_t *boundary = read_segmenter(argv[3], pos_names, num_ids);
 	int16_t *connection = read_connection(argv[4], num_ids);
 
-	struct word *words = NULL;
-	uint32_t num_words = 0, words_cap = 0;
-	for (int i = 5; i < argc; i++) {
-		read_words(argv[i], &words, &num_words, &words_cap);
-	}
-	qsort(words, num_words, sizeof(*words), compare_words);
-
-	struct dict_reading *readings = calloc(num_words, sizeof(*readings));
-	struct dict_entry *entries = calloc(num_words, sizeof(*entries));
-	uint32_t num_readings = 0;
-	char *strings = NULL;
-	uint32_t strings_size = 0, strings_cap = 0;
-	for (uint32_t i = 0; i < num_words; i++) {
-		if (i == 0 || strcmp(words[i - 1].reading, words[i].reading)) {
-			readings[num_readings++] = (struct dict_reading){
-				.key = add_string(&strings, &strings_size, &strings_cap, words[i].reading),
-				.first = i,
-			};
-		}
-		readings[num_readings - 1].count++;
-		entries[i] = (struct dict_entry){
-			.surface = add_string(&strings, &strings_size, &strings_cap, words[i].surface),
-			.lid = words[i].lid,
-			.rid = words[i].rid,
-			.cost = words[i].cost,
-		};
+	struct word_list lists[DICT_NUM_TABLES] = {0};
+	read_single_kanji(argv[7], &lists[DICT_SINGLE_KANJI]);
+	read_symbols(argv[5], &lists[DICT_SYMBOL], &lists[DICT_SINGLE_KANJI]);
+	read_emoji(argv[6], &lists[DICT_EMOJI]);
+	for (int i = 8; i < argc; i++) {
+		read_words(argv[i], &lists[DICT_SYSTEM]);
 	}
 
 	struct dict_header header = {
 		.num_ids = num_ids,
-		.num_readings = num_readings,
-		.num_entries = num_words,
-		.strings_size = strings_size,
 		.unknown_id = find_id(pos_names, num_ids, UNKNOWN_POS),
 		.arabic_number_id = find_id(pos_names, num_ids, ARABIC_NUMBER_POS),
 		.kanji_number_id = find_id(pos_names, num_ids, KANJI_NUMBER_POS),
 	};
+	uint32_t num_words = 0;
+	for (int t = 0; t < DICT_NUM_TABLES; t++) {
+		num_words += lists[t].len;
+	}
+	struct dict_reading *readings = calloc(num_words, sizeof(*readings));
+	struct dict_entry *entries = calloc(num_words, sizeof(*entries));
+	uint32_t num_readings = 0, num_entries = 0;
+	struct string_pool strings = {0};
+	for (int t = 0; t < DICT_NUM_TABLES; t++) {
+		header.num_readings[t] = build_table(&lists[t], readings + num_readings,
+			entries + num_entries, &strings);
+		header.num_entries[t] = lists[t].len;
+		num_readings += header.num_readings[t];
+		num_entries += header.num_entries[t];
+	}
+	header.strings_size = strings.size;
+
 	FILE *out = fopen(argv[1], "wb");
 	if (!out) {
 		perror(argv[1]);
@@ -296,10 +435,10 @@ main(int argc, char **argv)
 	}
 	fwrite(&header, sizeof(header), 1, out);
 	fwrite(readings, sizeof(*readings), num_readings, out);
-	fwrite(entries, sizeof(*entries), num_words, out);
+	fwrite(entries, sizeof(*entries), num_entries, out);
 	fwrite(connection, sizeof(*connection), num_ids * num_ids, out);
 	fwrite(boundary, 1, (num_ids * num_ids + 7) / 8, out);
-	fwrite(strings, 1, strings_size, out);
+	fwrite(strings.data, 1, strings.size, out);
 	if (fclose(out)) {
 		perror(argv[1]);
 		return 1;

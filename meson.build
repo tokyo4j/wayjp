@@ -56,12 +56,15 @@ foreach xml : [
 endforeach
 
 # Dictionary compiled from mozc's data, fetched by tools/fetch-mozc-data.sh
-mkdict = executable('mkdict', 'tools/mkdict.c',
+mkdict = executable('mkdict', 'tools/mkdict.c', 'src/kana.c',
   include_directories : include_directories('src'))
 dict_inputs = [
   'data/mozc/id.def',
   'data/mozc/segmenter.def',
   'data/mozc/connection_single_column.txt',
+  'data/mozc/symbol.tsv',
+  'data/mozc/emoji_data.tsv',
+  'data/mozc/single_kanji.tsv',
 ]
 foreach i : range(10)
   dict_inputs += 'data/mozc/dictionary0@0@.txt'.format(i)

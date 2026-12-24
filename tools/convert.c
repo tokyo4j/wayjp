@@ -11,7 +11,7 @@
 #include "engine.h"
 #include "user_dict.h"
 
-#define PRINTED_CANDIDATES 8
+#define PRINTED_CANDIDATES 12
 
 int
 main(void)
