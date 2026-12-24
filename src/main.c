@@ -14,6 +14,7 @@
 #include "input-method-unstable-v1-client-protocol.h"
 #include "popup.h"
 #include "text-input-unstable-v1-client-protocol.h"
+#include "tray.h"
 #include "user_dict.h"
 
 #define KEY_COUNT 0x300  /* KEY_CNT in linux/input-event-codes.h */
@@ -52,6 +53,7 @@ struct wayjp {
 	int mode_fd;  /* timer to hide the mode from the popup */
 
 	struct popup popup;
+	struct tray tray;
 	struct engine *engine;
 };
 
@@ -120,6 +122,25 @@ is_modifier(xkb_keysym_t sym)
 		|| sym == XKB_KEY_NoSymbol;
 }
 
+static void
+show_mode(struct wayjp *wayjp)
+{
+	popup_show_mode(&wayjp->popup, engine_mode_label(wayjp->engine));
+	set_timer(wayjp->mode_fd, MODE_DURATION, 0);
+}
+
+static void
+handle_tray_click(void *data)
+{
+	struct wayjp *wayjp = data;
+	engine_toggle(wayjp->engine);
+	tray_set_label(&wayjp->tray, engine_mode_label(wayjp->engine));
+	if (wayjp->context) {
+		send_text(wayjp);
+		show_mode(wayjp);
+	}
+}
+
 /* Passes the key to the engine and returns whether it was handled. */
 static bool
 process_key(struct wayjp *wayjp, uint32_t key)
@@ -139,8 +160,8 @@ process_key(struct wayjp *wayjp, uint32_t key)
 
 	const char *mode = engine_mode_label(engine);
 	if (strcmp(mode, old_mode)) {
-		popup_show_mode(&wayjp->popup, mode);
-		set_timer(wayjp->mode_fd, MODE_DURATION, 0);
+		tray_set_label(&wayjp->tray, mode);
+		show_mode(wayjp);
 	} else {
 		popup_show_candidates(&wayjp->popup, engine_candidates(engine));
 	}
@@ -390,12 +411,14 @@ static const struct wl_registry_listener registry_listener = {
 static void
 run(struct wayjp *wayjp)
 {
-	struct pollfd fds[] = {
-		{.fd = wl_display_get_fd(wayjp->display), .events = POLLIN},
-		{.fd = wayjp->repeat_fd, .events = POLLIN},
-		{.fd = wayjp->mode_fd, .events = POLLIN},
-	};
 	while (true) {
+		tray_dispatch(&wayjp->tray);
+		struct pollfd fds[] = {
+			{.fd = wl_display_get_fd(wayjp->display), .events = POLLIN},
+			{.fd = wayjp->repeat_fd, .events = POLLIN},
+			{.fd = wayjp->mode_fd, .events = POLLIN},
+			{.fd = tray_get_fd(&wayjp->tray), .events = POLLIN},
+		};
 		while (wl_display_prepare_read(wayjp->display) != 0) {
 			wl_display_dispatch_pending(wayjp->display);
 		}
@@ -466,6 +489,7 @@ main(void)
 	wayjp.repeat_rate = DEFAULT_REPEAT_RATE;
 	wayjp.repeat_delay = DEFAULT_REPEAT_DELAY;
 	popup_init(&wayjp.popup, wayjp.compositor, wayjp.shm, wayjp.input_panel);
+	tray_init(&wayjp.tray, engine_mode_label(wayjp.engine), handle_tray_click, &wayjp);
 	zwp_input_method_v1_add_listener(wayjp.input_method, &input_method_listener, &wayjp);
 
 	run(&wayjp);

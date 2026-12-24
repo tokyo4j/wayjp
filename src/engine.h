@@ -75,6 +75,8 @@ void engine_set_surrounding_text(struct engine *e, const char *text,
  * commit may be left in either case.
  */
 bool engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers);
+/* Turns the IME on or off, leaving text to commit if composing */
+void engine_toggle(struct engine *e);
 void engine_preedit(const struct engine *e, struct preedit *preedit);
 /* The segment whose candidates are shown, or NULL */
 const struct segment *engine_candidates(const struct engine *e);

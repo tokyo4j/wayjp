@@ -53,7 +53,8 @@ UI:
 
 - [ ] HiDPI scaling of the popup
 - [ ] Mouse selection of candidates
-- [ ] Tray icon
+- [x] Tray icon
+  - Shows the input mode, and clicking it turns the IME on or off.
 
 Configuration (keep it minimal):
 

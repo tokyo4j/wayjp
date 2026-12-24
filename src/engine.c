@@ -842,6 +842,12 @@ engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
 }
 
 void
+engine_toggle(struct engine *e)
+{
+	run_command(e, e->enabled ? CMD_IME_OFF : CMD_IME_ON);
+}
+
+void
 engine_preedit(const struct engine *e, struct preedit *preedit)
 {
 	*preedit = (struct preedit){0};
