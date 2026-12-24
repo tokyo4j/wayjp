@@ -1,2 +1,4 @@
 /refs/
 /build/
+/archlinux/*
+!/archlinux/PKGBUILD
