@@ -12,6 +12,8 @@
 #include "dict.h"
 
 #define UNKNOWN_POS "名詞,一般,*,*,*,*,*"
+#define ARABIC_NUMBER_POS "名詞,数,アラビア数字,*,*,*,*"
+#define KANJI_NUMBER_POS "名詞,数,漢数字,*,*,*,*"
 
 struct word {
 	const char *reading;
@@ -78,6 +80,17 @@ read_ids(const char *path, char ***pos_names)
 	}
 	*pos_names = names;
 	return num_ids;
+}
+
+static uint32_t
+find_id(char **pos_names, uint32_t num_ids, const char *pos)
+{
+	uint32_t id = 0;
+	while (id < num_ids && strcmp(pos_names[id], pos)) {
+		id++;
+	}
+	assert(id < num_ids);
+	return id;
 }
 
 static int16_t *
@@ -236,13 +249,6 @@ main(int argc, char **argv)
 
 	char **pos_names;
 	uint32_t num_ids = read_ids(argv[2], &pos_names);
-	uint32_t unknown_id = 0;
-	for (uint32_t id = 0; id < num_ids; id++) {
-		if (!strcmp(pos_names[id], UNKNOWN_POS)) {
-			unknown_id = id;
-		}
-	}
-	assert(unknown_id);
 	uint8_t *boundary = read_segmenter(argv[3], pos_names, num_ids);
 	int16_t *connection = read_connection(argv[4], num_ids);
 
@@ -279,7 +285,9 @@ main(int argc, char **argv)
 		.num_readings = num_readings,
 		.num_entries = num_words,
 		.strings_size = strings_size,
-		.unknown_id = unknown_id,
+		.unknown_id = find_id(pos_names, num_ids, UNKNOWN_POS),
+		.arabic_number_id = find_id(pos_names, num_ids, ARABIC_NUMBER_POS),
+		.kanji_number_id = find_id(pos_names, num_ids, KANJI_NUMBER_POS),
 	};
 	FILE *out = fopen(argv[1], "wb");
 	if (!out) {

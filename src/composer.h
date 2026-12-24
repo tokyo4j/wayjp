@@ -8,11 +8,14 @@
 
 /* A character of the composition and the keys typed to produce it */
 struct chunk {
-	char kana[8];
+	char kana[8];  /* or a halfwidth character if typed as Latin */
 	char raw[8];  /* may be empty, e.g. for "ゃ" in "きゃ" (raw "kya" is on "き") */
 };
 
-/* Composition of romaji input into kana */
+/*
+ * Composition of romaji input into kana. An uppercase letter starts Latin
+ * input, which continues while the cursor is after a Latin character.
+ */
 struct composer {
 	struct chunk chunks[COMPOSER_MAX];
 	int len;

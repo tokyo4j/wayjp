@@ -13,6 +13,8 @@ dict_init(struct dict *dict)
 		.num_ids = header->num_ids,
 		.num_readings = header->num_readings,
 		.unknown_id = header->unknown_id,
+		.arabic_number_id = header->arabic_number_id,
+		.kanji_number_id = header->kanji_number_id,
 	};
 	dict->readings = (const struct dict_reading *)(header + 1);
 	dict->entries = (const struct dict_entry *)(dict->readings + header->num_readings);

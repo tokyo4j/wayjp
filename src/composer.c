@@ -18,14 +18,26 @@ composer_is_empty(const struct composer *c)
 	return c->len == 0 && c->pending[0] == '\0';
 }
 
-/* Inserts text at the cursor, one chunk per character. raw goes to the first one. */
+static void
+insert_chunk(struct composer *c, struct chunk chunk)
+{
+	if (c->len == COMPOSER_MAX) {
+		return;
+	}
+	memmove(&c->chunks[c->cursor + 1], &c->chunks[c->cursor],
+		(c->len - c->cursor) * sizeof(c->chunks[0]));
+	c->chunks[c->cursor++] = chunk;
+	c->len++;
+}
+
+/* Inserts text in fullwidth, one chunk per character. raw goes to the first one. */
 static void
 insert(struct composer *c, const char *text, const char *raw)
 {
 	char fullwidth[64];
 	to_fullwidth(fullwidth, sizeof(fullwidth), text);
 	const char *p = fullwidth;
-	while (*p && c->len < COMPOSER_MAX) {
+	while (*p) {
 		const char *start = p;
 		utf8_next(&p);
 		struct chunk chunk = {0};
@@ -33,11 +45,7 @@ insert(struct composer *c, const char *text, const char *raw)
 		assert(strlen(raw) < sizeof(chunk.raw));
 		strcpy(chunk.raw, raw);
 		raw = "";
-
-		memmove(&c->chunks[c->cursor + 1], &c->chunks[c->cursor],
-			(c->len - c->cursor) * sizeof(c->chunks[0]));
-		c->chunks[c->cursor++] = chunk;
-		c->len++;
+		insert_chunk(c, chunk);
 	}
 }
 
@@ -96,9 +104,40 @@ composer_flush(struct composer *c)
 	}
 }
 
+static bool
+is_upper(char ch)
+{
+	return ch >= 'A' && ch <= 'Z';
+}
+
+/* Whether ch is typed as is, rather than as romaji */
+static bool
+is_latin_input(const struct composer *c, char ch)
+{
+	if (is_upper(ch)) {
+		return true;
+	}
+	/* Kana and fullwidth characters are not ASCII */
+	if (c->pending[0] != '\0' || c->cursor == 0
+			|| (unsigned char)c->chunks[c->cursor - 1].kana[0] >= 0x80) {
+		return false;
+	}
+	/* A lowercase letter after an acronym is romaji, e.g. "NHKno" is "NHKの" */
+	bool after_acronym = c->cursor >= 2
+		&& is_upper(c->chunks[c->cursor - 1].kana[0])
+		&& is_upper(c->chunks[c->cursor - 2].kana[0]);
+	return !(after_acronym && ch >= 'a' && ch <= 'z');
+}
+
 void
 composer_input(struct composer *c, char ch)
 {
+	if (is_latin_input(c, ch)) {
+		composer_flush(c);
+		insert_chunk(c, (struct chunk){.kana = {ch}, .raw = {ch}});
+		return;
+	}
+
 	char input[sizeof(c->pending)];
 	assert(strlen(c->pending) + 1 < sizeof(input));
 	strcpy(input, c->pending);

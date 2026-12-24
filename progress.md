@@ -2,13 +2,11 @@
 
 Planned features, in order. See `refs/mozc` for how mozc implements them.
 
-- [ ] **1. Uppercase Latin input and number conversion**
+- [x] **1. Uppercase Latin input and number conversion**
   - Typing an uppercase letter switches to temporary alphanumeric input.
-    Currently `Google` becomes `Ｇ大ｇぇ`.
   - Convert numbers as a whole: `nijuusan` should offer `二十三` and `23`.
-    Currently it becomes `に十三`.
   - Take the number into account when converting counters: `123en` should
-    become `１２３円`. Currently it becomes `１２３園`.
+    become `１２３円`.
 - [ ] **2. Password field handling**
   - Use the purpose and hint given to `handle_content_type()`, which is empty
     now.

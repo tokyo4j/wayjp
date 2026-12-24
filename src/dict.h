@@ -24,6 +24,9 @@ struct dict_header {
 	uint32_t strings_size;
 	/* POS id used for characters not in the dictionary */
 	uint32_t unknown_id;
+	/* POS ids of numbers in digits and in kanji */
+	uint32_t arabic_number_id;
+	uint32_t kanji_number_id;
 };
 
 struct dict_reading {
@@ -43,6 +46,8 @@ struct dict {
 	uint32_t num_ids;
 	uint32_t num_readings;
 	uint16_t unknown_id;
+	uint16_t arabic_number_id;
+	uint16_t kanji_number_id;
 	const struct dict_reading *readings;
 	const struct dict_entry *entries;
 	const int16_t *connection;

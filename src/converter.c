@@ -9,9 +9,12 @@
 #include <string.h>
 #include "converter.h"
 #include "kana.h"
+#include "number.h"
 
 /* Word cost of a single character not found in the dictionary */
 #define UNKNOWN_COST 12000
+/* Word cost of a generated number, which competes with words like "三重苦" */
+#define NUMBER_COST 5000
 #define BOS_EOS_ID 0
 
 struct node {
@@ -19,6 +22,7 @@ struct node {
 	uint16_t lid, rid;
 	int cost;
 	bool unknown;
+	/* Surface, or NULL for a number read in kana, whose surface is generated */
 	const char *surface;
 	int surface_len;
 	/* Viterbi state */
@@ -28,8 +32,9 @@ struct node {
 };
 
 struct candidate {
-	const struct dict_entry *entry;
+	const char *surface;
 	const char *suffix;
+	int content_end;  /* where the reading of surface ends */
 	int cost;
 };
 
@@ -41,6 +46,29 @@ add_node(struct node **nodes, int *num_nodes, int *cap, struct node node)
 		*nodes = realloc(*nodes, *cap * sizeof(**nodes));
 	}
 	(*nodes)[(*num_nodes)++] = node;
+}
+
+static bool
+is_ascii(uint32_t cp)
+{
+	return cp < 0x80;
+}
+
+static bool
+is_fullwidth_digit(uint32_t cp)
+{
+	return cp >= 0xff10 && cp <= 0xff19;
+}
+
+/* Returns the number of leading characters of s that satisfy pred, up to max. */
+static int
+span(const char *s, int max, bool (*pred)(uint32_t))
+{
+	int n = 0;
+	while (n < max && pred(utf8_next(&s))) {
+		n++;
+	}
+	return n;
 }
 
 /*
@@ -59,7 +87,13 @@ viterbi(const struct dict *dict, const char *reading, const int *offsets,
 	}
 
 	for (int b = begin; b < end; b++) {
+		if (b > begin && end_heads[b] < 0) {
+			/* Inside a run of digits or Latin characters */
+			continue;
+		}
 		int first = num_nodes;
+		int num_digits = span(reading + offsets[b], end - b, is_fullwidth_digit);
+		int num_latin = span(reading + offsets[b], end - b, is_ascii);
 		for (int e = b + 1; e <= end; e++) {
 			const struct dict_reading *r = dict_find(dict,
 				reading + offsets[b], offsets[e] - offsets[b]);
@@ -76,17 +110,30 @@ viterbi(const struct dict *dict, const char *reading, const int *offsets,
 					.surface_len = strlen(surface),
 				});
 			}
+			struct number number;
+			if (number_parse(&number, reading + offsets[b], offsets[e] - offsets[b])
+					&& number.is_long) {
+				add_node(&nodes, &num_nodes, &cap, (struct node){
+					.begin = b,
+					.end = e,
+					.lid = dict->kanji_number_id,
+					.rid = dict->kanji_number_id,
+					.cost = NUMBER_COST,
+				});
+			}
 		}
-		/* Ensures every position is reachable */
+		/* Ensures the end is reachable */
+		int run = num_digits + num_latin > 0 ? num_digits + num_latin : 1;
+		uint16_t id = num_digits > 0 ? dict->arabic_number_id : dict->unknown_id;
 		add_node(&nodes, &num_nodes, &cap, (struct node){
 			.begin = b,
-			.end = b + 1,
-			.lid = dict->unknown_id,
-			.rid = dict->unknown_id,
-			.cost = UNKNOWN_COST,
-			.unknown = true,
+			.end = b + run,
+			.lid = id,
+			.rid = id,
+			.cost = num_digits > 0 ? NUMBER_COST : UNKNOWN_COST,
+			.unknown = num_digits == 0,
 			.surface = reading + offsets[b],
-			.surface_len = offsets[b + 1] - offsets[b],
+			.surface_len = offsets[b + run] - offsets[b],
 		});
 
 		for (int i = first; i < num_nodes; i++) {
@@ -143,8 +190,9 @@ is_segment_boundary(const struct dict *dict, const struct node *left, const stru
 }
 
 static void
-add_candidate(struct segment *seg, const char *prefix, int prefix_len, const char *suffix)
+add_candidate(struct segment *seg, const char *prefix, const char *suffix)
 {
+	size_t prefix_len = strlen(prefix);
 	for (int i = 0; i < seg->num_candidates; i++) {
 		const char *c = segment_candidate(seg, i);
 		if (!strncmp(c, prefix, prefix_len) && !strcmp(c + prefix_len, suffix)) {
@@ -165,7 +213,7 @@ add_candidate(struct segment *seg, const char *prefix, int prefix_len, const cha
 void
 segment_add_candidate(struct segment *seg, const char *text)
 {
-	add_candidate(seg, text, strlen(text), "");
+	add_candidate(seg, text, "");
 }
 
 const char *
@@ -175,17 +223,24 @@ segment_candidate(const struct segment *seg, int index)
 	return seg->pool + seg->candidate_offsets[index];
 }
 
+/* Adds the words read as reading[begin..end) followed by suffix */
 static void
 add_scored(struct candidate **cands, int *num, const struct dict *dict,
-		const struct dict_reading *r, const char *suffix,
-		uint16_t prev_rid, uint16_t next_lid)
+		const char *reading, const int *offsets, int begin, int end,
+		const char *suffix, uint16_t prev_rid, uint16_t next_lid)
 {
+	const struct dict_reading *r = dict_find(dict, reading + offsets[begin],
+		offsets[end] - offsets[begin]);
+	if (!r) {
+		return;
+	}
 	*cands = realloc(*cands, (*num + r->count) * sizeof(**cands));
 	for (uint32_t i = 0; i < r->count; i++) {
 		const struct dict_entry *entry = &dict->entries[r->first + i];
 		(*cands)[(*num)++] = (struct candidate){
-			.entry = entry,
+			.surface = dict->strings + entry->surface,
 			.suffix = suffix,
+			.content_end = end,
 			.cost = entry->cost
 				+ dict_connection_cost(dict, prev_rid, entry->lid)
 				+ dict_connection_cost(dict, entry->rid, next_lid),
@@ -198,6 +253,50 @@ compare_candidates(const void *a, const void *b)
 {
 	const struct candidate *x = a, *y = b;
 	return x->cost - y->cost;
+}
+
+static void
+append_surface(char *dst, size_t size, const struct node *node,
+		const char *reading, const int *offsets)
+{
+	if (node->surface) {
+		size_t len = strlen(dst);
+		assert(len + node->surface_len < size);
+		memcpy(dst + len, node->surface, node->surface_len);
+		dst[len + node->surface_len] = '\0';
+	} else {
+		struct number number;
+		bool ok = number_parse(&number, reading + offsets[node->begin],
+			offsets[node->end] - offsets[node->begin]);
+		assert(ok);
+		str_append(dst, size, number.kanji);
+	}
+}
+
+/*
+ * Adds text, followed by its forms in digits if it starts with the number at
+ * the beginning of the segment's reading, e.g. "23人" for "二十三人". A number
+ * in one kanji must be the whole content word, or "一緒" would become "1緒".
+ */
+static void
+add_word_candidate(struct segment *seg, const char *reading, const int *offsets,
+		int content_end, const char *text)
+{
+	segment_add_candidate(seg, text);
+	for (int end = seg->end; end > seg->begin; end--) {
+		struct number number;
+		size_t len = offsets[end] - offsets[seg->begin];
+		if (number_parse(&number, reading + offsets[seg->begin], len)
+				&& (number.is_long || end == content_end)
+				&& !strncmp(text, number.kanji, strlen(number.kanji))) {
+			const char *rest = text + strlen(number.kanji);
+			char fullwidth[sizeof(number.arabic) * 3];
+			to_fullwidth(fullwidth, sizeof(fullwidth), number.arabic);
+			add_candidate(seg, number.arabic, rest);
+			add_candidate(seg, fullwidth, rest);
+			return;
+		}
+	}
 }
 
 /*
@@ -217,27 +316,21 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 	seg->num_candidates = 0;
 	seg->pool_used = 0;
 
-	char suffix[1024] = "";
+	char text[1024] = "", suffix[1024] = "";
+	append_surface(text, sizeof(text), &nodes[0], reading, offsets);
 	for (int i = 1; i < num_nodes; i++) {
-		assert(strlen(suffix) + nodes[i].surface_len < sizeof(suffix));
-		strncat(suffix, nodes[i].surface, nodes[i].surface_len);
+		append_surface(suffix, sizeof(suffix), &nodes[i], reading, offsets);
 	}
-	add_candidate(seg, nodes[0].surface, nodes[0].surface_len, suffix);
+	str_append(text, sizeof(text), suffix);
+	add_word_candidate(seg, reading, offsets, nodes[0].end, text);
 
 	struct candidate *cands = NULL;
 	int num_cands = 0;
-	const char *content = reading + offsets[nodes[0].begin];
-	const struct dict_reading *r = dict_find(dict, content,
-		offsets[nodes[0].end] - offsets[nodes[0].begin]);
-	if (r) {
-		uint16_t lid = num_nodes > 1 ? nodes[1].lid : next_lid;
-		add_scored(&cands, &num_cands, dict, r, suffix, prev_rid, lid);
-	}
+	add_scored(&cands, &num_cands, dict, reading, offsets, seg->begin, nodes[0].end,
+		suffix, prev_rid, num_nodes > 1 ? nodes[1].lid : next_lid);
 	if (num_nodes > 1) {
-		r = dict_find(dict, content, offsets[seg->end] - offsets[seg->begin]);
-		if (r) {
-			add_scored(&cands, &num_cands, dict, r, "", prev_rid, next_lid);
-		}
+		add_scored(&cands, &num_cands, dict, reading, offsets, seg->begin, seg->end,
+			"", prev_rid, next_lid);
 	}
 	if (num_cands > 0) {
 		qsort(cands, num_cands, sizeof(*cands), compare_candidates);
@@ -245,8 +338,10 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 	for (int i = 0; i < num_cands
 			&& seg->num_candidates < CANDIDATES_MAX - CANDIDATES_RESERVED
 			&& seg->pool_used < CANDIDATE_POOL_SIZE - CANDIDATE_POOL_RESERVED; i++) {
-		const char *surface = dict->strings + cands[i].entry->surface;
-		add_candidate(seg, surface, strlen(surface), cands[i].suffix);
+		text[0] = '\0';
+		str_append(text, sizeof(text), cands[i].surface);
+		str_append(text, sizeof(text), cands[i].suffix);
+		add_word_candidate(seg, reading, offsets, cands[i].content_end, text);
 	}
 	free(cands);
 }
