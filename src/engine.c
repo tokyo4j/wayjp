@@ -473,15 +473,6 @@ select_by_number(struct engine *e, int number)
 	}
 }
 
-static bool
-is_modifier(xkb_keysym_t sym)
-{
-	return (sym >= XKB_KEY_Shift_L && sym <= XKB_KEY_Hyper_R)
-		|| (sym >= XKB_KEY_ISO_Lock && sym <= XKB_KEY_ISO_Last_Group_Lock)
-		|| sym == XKB_KEY_Mode_switch || sym == XKB_KEY_Num_Lock
-		|| sym == XKB_KEY_NoSymbol;
-}
-
 bool
 engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
 {
@@ -494,7 +485,7 @@ engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
 		}
 	}
 
-	if (state == STATE_OFF || is_modifier(sym)) {
+	if (state == STATE_OFF) {
 		return false;
 	}
 	bool printable = sym > XKB_KEY_space && sym <= XKB_KEY_asciitilde;

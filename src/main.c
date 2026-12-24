@@ -21,6 +21,7 @@
  */
 #define DEFAULT_REPEAT_RATE 25
 #define DEFAULT_REPEAT_DELAY 600
+#define MODE_DURATION 1000  /* ms */
 
 struct wayjp {
 	struct wl_display *display;
@@ -45,13 +46,15 @@ struct wayjp {
 	int32_t repeat_delay;  /* ms */
 	uint32_t repeat_key;
 
+	int mode_fd;  /* timer to hide the mode from the popup */
+
 	struct popup popup;
 	struct engine *engine;
 };
 
-/* Sends the engine's state to the compositor */
+/* Sends the text to commit and the preedit to the compositor */
 static void
-update(struct wayjp *wayjp)
+send_text(struct wayjp *wayjp)
 {
 	struct engine *engine = wayjp->engine;
 	struct zwp_input_method_context_v1 *context = wayjp->context;
@@ -77,8 +80,6 @@ update(struct wayjp *wayjp)
 	}
 	zwp_input_method_context_v1_preedit_cursor(context, preedit.cursor);
 	zwp_input_method_context_v1_preedit_string(context, wayjp->serial, preedit.text, preedit.text);
-
-	popup_update(&wayjp->popup, engine_candidates(engine));
 }
 
 static uint32_t
@@ -97,27 +98,49 @@ engine_modifiers(struct xkb_state *state)
 	return modifiers;
 }
 
-/* Passes the key to the engine and returns whether it was handled. */
-static bool
-process_key(struct wayjp *wayjp, uint32_t key)
-{
-	xkb_keysym_t sym = xkb_state_key_get_one_sym(wayjp->xkb_state, key + 8);
-	bool handled = engine_key(wayjp->engine, sym, engine_modifiers(wayjp->xkb_state));
-	/* An unhandled key may commit the composition, which precedes the key */
-	if (handled || wayjp->engine->commit[0] != '\0') {
-		update(wayjp);
-	}
-	return handled;
-}
-
 static void
-set_repeat_timer(struct wayjp *wayjp, int32_t delay_ms, int32_t interval_ms)
+set_timer(int fd, int32_t delay_ms, int32_t interval_ms)
 {
 	struct itimerspec spec = {
 		.it_value = {delay_ms / 1000, delay_ms % 1000 * 1000000},
 		.it_interval = {interval_ms / 1000, interval_ms % 1000 * 1000000},
 	};
-	timerfd_settime(wayjp->repeat_fd, 0, &spec, NULL);
+	timerfd_settime(fd, 0, &spec, NULL);
+}
+
+static bool
+is_modifier(xkb_keysym_t sym)
+{
+	return (sym >= XKB_KEY_Shift_L && sym <= XKB_KEY_Hyper_R)
+		|| (sym >= XKB_KEY_ISO_Lock && sym <= XKB_KEY_ISO_Last_Group_Lock)
+		|| sym == XKB_KEY_Mode_switch || sym == XKB_KEY_Num_Lock
+		|| sym == XKB_KEY_NoSymbol;
+}
+
+/* Passes the key to the engine and returns whether it was handled. */
+static bool
+process_key(struct wayjp *wayjp, uint32_t key)
+{
+	struct engine *engine = wayjp->engine;
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(wayjp->xkb_state, key + 8);
+	if (is_modifier(sym)) {
+		return false;
+	}
+
+	bool was_enabled = engine->enabled;
+	bool handled = engine_key(engine, sym, engine_modifiers(wayjp->xkb_state));
+	/* An unhandled key may commit the composition, which precedes the key */
+	if (handled || engine->commit[0] != '\0') {
+		send_text(wayjp);
+	}
+
+	if (engine->enabled != was_enabled) {
+		popup_show_mode(&wayjp->popup, engine->enabled ? "あ" : "A");
+		set_timer(wayjp->mode_fd, MODE_DURATION, 0);
+	} else {
+		popup_show_candidates(&wayjp->popup, engine_candidates(engine));
+	}
+	return handled;
 }
 
 static void
@@ -126,6 +149,16 @@ handle_repeat(struct wayjp *wayjp)
 	uint64_t expirations;
 	if (read(wayjp->repeat_fd, &expirations, sizeof(expirations)) == sizeof(expirations)) {
 		process_key(wayjp, wayjp->repeat_key);
+	}
+}
+
+static void
+handle_mode_timeout(struct wayjp *wayjp)
+{
+	uint64_t expirations;
+	if (read(wayjp->mode_fd, &expirations, sizeof(expirations)) == sizeof(expirations)) {
+		/* Candidates may have replaced the mode */
+		popup_show_candidates(&wayjp->popup, engine_candidates(wayjp->engine));
 	}
 }
 
@@ -166,19 +199,19 @@ handle_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t t
 	assert(key < KEY_COUNT);
 
 	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		set_repeat_timer(wayjp, 0, 0);
+		set_timer(wayjp->repeat_fd, 0, 0);
 		wayjp->consumed[key] = process_key(wayjp, key);
 		if (wayjp->consumed[key] && wayjp->repeat_rate > 0
 				&& xkb_keymap_key_repeats(wayjp->keymap, key + 8)) {
 			wayjp->repeat_key = key;
-			set_repeat_timer(wayjp, wayjp->repeat_delay, 1000 / wayjp->repeat_rate);
+			set_timer(wayjp->repeat_fd, wayjp->repeat_delay, 1000 / wayjp->repeat_rate);
 		}
 		if (wayjp->consumed[key]) {
 			return;
 		}
 	} else {
 		if (key == wayjp->repeat_key) {
-			set_repeat_timer(wayjp, 0, 0);
+			set_timer(wayjp->repeat_fd, 0, 0);
 		}
 		if (wayjp->consumed[key]) {
 			wayjp->consumed[key] = false;
@@ -226,7 +259,7 @@ handle_reset(void *data, struct zwp_input_method_context_v1 *context)
 {
 	struct wayjp *wayjp = data;
 	engine_reset(wayjp->engine);
-	popup_update(&wayjp->popup, NULL);
+	popup_hide(&wayjp->popup);
 }
 
 static void
@@ -269,7 +302,7 @@ deactivate(struct wayjp *wayjp)
 	if (!wayjp->context) {
 		return;
 	}
-	set_repeat_timer(wayjp, 0, 0);
+	set_timer(wayjp->repeat_fd, 0, 0);
 	memset(wayjp->consumed, 0, sizeof(wayjp->consumed));
 	/* The grabbed keyboard is version 1, which has no release request */
 	wl_keyboard_destroy(wayjp->keyboard);
@@ -277,7 +310,7 @@ deactivate(struct wayjp *wayjp)
 	wayjp->keyboard = NULL;
 	wayjp->context = NULL;
 	engine_reset(wayjp->engine);
-	popup_update(&wayjp->popup, NULL);
+	popup_hide(&wayjp->popup);
 }
 
 static void
@@ -342,6 +375,7 @@ run(struct wayjp *wayjp)
 	struct pollfd fds[] = {
 		{.fd = wl_display_get_fd(wayjp->display), .events = POLLIN},
 		{.fd = wayjp->repeat_fd, .events = POLLIN},
+		{.fd = wayjp->mode_fd, .events = POLLIN},
 	};
 	while (true) {
 		while (wl_display_prepare_read(wayjp->display) != 0) {
@@ -351,7 +385,7 @@ run(struct wayjp *wayjp)
 			wl_display_cancel_read(wayjp->display);
 			break;
 		}
-		if (poll(fds, 2, -1) < 0) {
+		if (poll(fds, sizeof(fds) / sizeof(fds[0]), -1) < 0) {
 			wl_display_cancel_read(wayjp->display);
 			continue;
 		}
@@ -370,6 +404,9 @@ run(struct wayjp *wayjp)
 		}
 		if (fds[1].revents & POLLIN) {
 			handle_repeat(wayjp);
+		}
+		if (fds[2].revents & POLLIN) {
+			handle_mode_timeout(wayjp);
 		}
 	}
 }
@@ -398,6 +435,7 @@ main(void)
 	engine_init(wayjp.engine, &dict);
 	wayjp.xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	wayjp.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+	wayjp.mode_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	wayjp.repeat_rate = DEFAULT_REPEAT_RATE;
 	wayjp.repeat_delay = DEFAULT_REPEAT_DELAY;
 	popup_init(&wayjp.popup, wayjp.compositor, wayjp.shm, wayjp.input_panel);

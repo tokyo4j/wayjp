@@ -12,6 +12,17 @@
 #define PADDING 4
 #define BORDER 1
 
+enum row_style {
+	ROW_NORMAL,
+	ROW_SELECTED,
+	ROW_DIM,
+};
+
+struct row {
+	char text[CANDIDATE_POOL_SIZE];
+	enum row_style style;
+};
+
 struct buffer {
 	struct wl_buffer *wl_buffer;
 	void *data;
@@ -74,35 +85,15 @@ create_layout(cairo_t *cr, const struct popup *popup, const char *text)
 	return layout;
 }
 
-void
-popup_update(struct popup *popup, const struct segment *seg)
+static void
+show_rows(struct popup *popup, const struct row *rows, int num_rows)
 {
-	if (!seg) {
-		wl_surface_attach(popup->surface, NULL, 0, 0);
-		wl_surface_commit(popup->surface);
-		return;
-	}
-
-	int first = seg->selected / CANDIDATES_PER_PAGE * CANDIDATES_PER_PAGE;
-	int count = seg->num_candidates - first;
-	if (count > CANDIDATES_PER_PAGE) {
-		count = CANDIDATES_PER_PAGE;
-	}
-
-	/* Rows of candidates with their numbers, followed by the position */
-	char rows[CANDIDATES_PER_PAGE + 1][CANDIDATE_POOL_SIZE];
-	int num_rows = count + 1;
-	for (int i = 0; i < count; i++) {
-		snprintf(rows[i], sizeof(rows[i]), "%d  %s", i + 1, segment_candidate(seg, first + i));
-	}
-	snprintf(rows[count], sizeof(rows[count]), "%d/%d", seg->selected + 1, seg->num_candidates);
-
 	/* Measure the rows */
 	cairo_surface_t *dummy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	cairo_t *cr = cairo_create(dummy);
 	int row_width = 0, row_height = 0;
 	for (int i = 0; i < num_rows; i++) {
-		PangoLayout *layout = create_layout(cr, popup, rows[i]);
+		PangoLayout *layout = create_layout(cr, popup, rows[i].text);
 		int w, h;
 		pango_layout_get_pixel_size(layout, &w, &h);
 		row_width = w > row_width ? w : row_width;
@@ -127,21 +118,22 @@ popup_update(struct popup *popup, const struct segment *seg)
 
 	for (int i = 0; i < num_rows; i++) {
 		int y = BORDER + PADDING + i * row_height;
-		bool selected = first + i == seg->selected && i < count;
-		if (selected) {
+		switch (rows[i].style) {
+		case ROW_NORMAL:
+			cairo_set_source_rgb(cr, 0, 0, 0);
+			break;
+		case ROW_SELECTED:
 			cairo_set_source_rgb(cr, 0.22, 0.45, 0.85);
 			cairo_rectangle(cr, BORDER, y, width - 2 * BORDER, row_height);
 			cairo_fill(cr);
-		}
-		if (selected) {
 			cairo_set_source_rgb(cr, 1, 1, 1);
-		} else if (i == count) {
+			break;
+		case ROW_DIM:
 			cairo_set_source_rgb(cr, 0.4, 0.4, 0.4);
-		} else {
-			cairo_set_source_rgb(cr, 0, 0, 0);
+			break;
 		}
 		cairo_move_to(cr, BORDER + PADDING, y);
-		PangoLayout *layout = create_layout(cr, popup, rows[i]);
+		PangoLayout *layout = create_layout(cr, popup, rows[i].text);
 		pango_cairo_show_layout(cr, layout);
 		g_object_unref(layout);
 	}
@@ -152,4 +144,46 @@ popup_update(struct popup *popup, const struct segment *seg)
 	wl_surface_attach(popup->surface, buffer->wl_buffer, 0, 0);
 	wl_surface_damage(popup->surface, 0, 0, width, height);
 	wl_surface_commit(popup->surface);
+}
+
+void
+popup_hide(struct popup *popup)
+{
+	wl_surface_attach(popup->surface, NULL, 0, 0);
+	wl_surface_commit(popup->surface);
+}
+
+void
+popup_show_candidates(struct popup *popup, const struct segment *seg)
+{
+	if (!seg) {
+		popup_hide(popup);
+		return;
+	}
+
+	int first = seg->selected / CANDIDATES_PER_PAGE * CANDIDATES_PER_PAGE;
+	int count = seg->num_candidates - first;
+	if (count > CANDIDATES_PER_PAGE) {
+		count = CANDIDATES_PER_PAGE;
+	}
+
+	/* Rows of candidates with their numbers, followed by the position */
+	struct row rows[CANDIDATES_PER_PAGE + 1];
+	for (int i = 0; i < count; i++) {
+		snprintf(rows[i].text, sizeof(rows[i].text), "%d  %s", i + 1,
+			segment_candidate(seg, first + i));
+		rows[i].style = first + i == seg->selected ? ROW_SELECTED : ROW_NORMAL;
+	}
+	snprintf(rows[count].text, sizeof(rows[count].text), "%d/%d",
+		seg->selected + 1, seg->num_candidates);
+	rows[count].style = ROW_DIM;
+	show_rows(popup, rows, count + 1);
+}
+
+void
+popup_show_mode(struct popup *popup, const char *label)
+{
+	struct row row = {.style = ROW_NORMAL};
+	snprintf(row.text, sizeof(row.text), "%s", label);
+	show_rows(popup, &row, 1);
 }

@@ -42,6 +42,7 @@ void engine_init(struct engine *e, const struct dict *dict);
 /* Discards the composition */
 void engine_reset(struct engine *e);
 /*
+ * Handles a press of a key other than modifiers.
  * Returns false if the key should be passed to the application. Text to
  * commit may be left in either case.
  */
