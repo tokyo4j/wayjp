@@ -29,7 +29,7 @@ main(void)
 	}
 	/* Left empty, since nothing is committed */
 	struct history history = {0};
-	struct engine *engine = malloc(sizeof(*engine));
+	struct engine *engine = calloc(1, sizeof(*engine));
 	engine_init(engine, &config.keymap, &dict, &history, &history);
 	engine->enabled = true;
 

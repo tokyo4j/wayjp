@@ -11,7 +11,8 @@
 #define WATCHER_NAME "org.kde.StatusNotifierWatcher"
 #define WATCHER_PATH "/StatusNotifierWatcher"
 
-#define FONT "Sans Bold"
+/* Same weight as the popup by default, since each weight of a CJK font takes tens of MBs */
+#define FONT "Sans"
 #define ICON_SIZE_MAX 64
 #define MARGIN_RATIO 8  /* of the icon to the transparent margin on each side */
 #define LABEL_RATIO 0.8  /* of the label to the square inside the margin */

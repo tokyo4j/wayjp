@@ -12,7 +12,6 @@ void
 engine_init(struct engine *e, const struct keymap *keymap, const struct dict *dict,
 		struct history *picks, struct history *commits)
 {
-	memset(e, 0, sizeof(*e));
 	e->keymap = keymap;
 	e->dict = dict;
 	e->picks = picks;

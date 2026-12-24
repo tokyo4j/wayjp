@@ -64,6 +64,10 @@ struct preedit {
 	int focus_begin, focus_end;
 };
 
+/*
+ * The engine must be zeroed by calloc(), which leaves the memory of unused
+ * segments unallocated.
+ */
 void engine_init(struct engine *e, const struct keymap *keymap, const struct dict *dict,
 	struct history *picks, struct history *commits);
 /* Discards the composition */
