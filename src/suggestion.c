@@ -12,17 +12,6 @@
 /* Costs are -500 * log(probability) */
 #define COST_FACTOR 500
 
-static int
-utf8_len(const char *s)
-{
-	int len = 0;
-	while (*s) {
-		utf8_next(&s);
-		len++;
-	}
-	return len;
-}
-
 /* A word in the dictionary that the composition may become, or the conversion */
 struct candidate {
 	const struct dict_table *table;  /* NULL for the conversion */
@@ -30,7 +19,12 @@ struct candidate {
 	int cost;
 };
 
-struct candidate_list {
+/* Words found for the composition, and what they are searched with */
+struct search {
+	const struct dict *dict;
+	const struct composer *composer;
+	uint16_t prev_rid;
+	size_t typed_len;  /* of the kana of the composition, in bytes */
 	struct candidate *candidates;
 	int num, cap;
 };
@@ -62,20 +56,19 @@ add_suggestion(struct suggestion *suggestions, int *num, const char *reading, co
 }
 
 static void
-add_candidate(struct candidate_list *list, struct candidate candidate)
+add_candidate(struct search *search, struct candidate candidate)
 {
-	if (list->num == list->cap) {
-		list->cap = list->cap ? list->cap * 2 : 256;
-		list->candidates = realloc(list->candidates, list->cap * sizeof(*list->candidates));
+	if (search->num == search->cap) {
+		search->cap = search->cap ? search->cap * 2 : 256;
+		search->candidates = realloc(search->candidates,
+			search->cap * sizeof(*search->candidates));
 	}
-	list->candidates[list->num++] = candidate;
+	search->candidates[search->num++] = candidate;
 }
 
 /* Adds the words with the reading of a node if the composition may become it. */
 static void
-add_words(struct candidate_list *list, const struct dict *dict, const struct dict_table *table,
-		const struct composer *composer, const char *typed, uint16_t prev_rid,
-		uint32_t reading_node)
+add_words(struct search *search, const struct dict_table *table, uint32_t reading_node)
 {
 	struct range tokens = bit_vector_group(&table->token_groups, reading_node);
 	if (tokens.begin == tokens.end) {
@@ -83,35 +76,32 @@ add_words(struct candidate_list *list, const struct dict *dict, const struct dic
 	}
 	char reading[DICT_STRING_SIZE];
 	trie_string(&table->readings, reading_node, reading, sizeof(reading));
-	if (!composer_may_become(composer, reading)) {
+	if (!composer_may_become(search->composer, reading)) {
 		return;
 	}
 	/* Like mozc, favor words that save more typing */
-	int bonus = COST_FACTOR * log(1 + utf8_len(reading + strlen(typed)));
+	int bonus = COST_FACTOR * log(1 + utf8_len(reading + search->typed_len));
 	for (uint32_t i = tokens.begin; i < tokens.end; i++) {
 		struct dict_entry entry = dict_entry(table, i);
-		add_candidate(list, (struct candidate){
+		add_candidate(search, (struct candidate){
 			.table = table,
 			.reading = reading_node,
 			.surface = entry.surface,
 			.cost = entry.cost - bonus
-				+ dict_connection_cost(dict, prev_rid, entry.lid)
-				+ dict_connection_cost(dict, entry.rid, BOS_EOS_ID),
+				+ dict_connection_cost(search->dict, search->prev_rid, entry.lid)
+				+ dict_connection_cost(search->dict, entry.rid, BOS_EOS_ID),
 		});
 	}
 }
 
 /* Same, but for all readings starting with that of the node */
 static void
-add_words_by_prefix(struct candidate_list *list, const struct dict *dict,
-		const struct dict_table *table, const struct composer *composer,
-		const char *typed, uint16_t prev_rid,
-		uint32_t reading_node)
+add_words_by_prefix(struct search *search, const struct dict_table *table, uint32_t reading_node)
 {
-	add_words(list, dict, table, composer, typed, prev_rid, reading_node);
+	add_words(search, table, reading_node);
 	struct range children = trie_children(&table->readings, reading_node);
 	for (uint32_t child = children.begin; child < children.end; child++) {
-		add_words_by_prefix(list, dict, table, composer, typed, prev_rid, child);
+		add_words_by_prefix(search, table, child);
 	}
 }
 
@@ -136,24 +126,29 @@ suggest(const struct dict *dict, const struct history *history,
 		}
 	}
 
-	struct candidate_list list = {0};
+	struct search search = {
+		.dict = dict,
+		.composer = composer,
+		.prev_rid = prev_rid,
+		.typed_len = strlen(typed),
+	};
 	if (conversion) {
-		add_candidate(&list, (struct candidate){.cost = conversion->cost});
+		add_candidate(&search, (struct candidate){.cost = conversion->cost});
 	}
 	if (composer->len + (composer->pending[0] != '\0') >= DICT_MIN_LEN) {
 		for (int t = 0; t < DICT_NUM_WORD_TABLES; t++) {
 			const struct dict_table *table = &dict->tables[t];
-			uint32_t node = trie_find(&table->readings, typed, strlen(typed));
+			uint32_t node = trie_find(&table->readings, typed, search.typed_len);
 			if (node != TRIE_ROOT) {
-				add_words_by_prefix(&list, dict, table, composer, typed, prev_rid, node);
+				add_words_by_prefix(&search, table, node);
 			}
 		}
 	}
-	if (list.num > 0) {
-		qsort(list.candidates, list.num, sizeof(*list.candidates), compare_costs);
+	if (search.num > 0) {
+		qsort(search.candidates, search.num, sizeof(*search.candidates), compare_costs);
 	}
-	for (int i = 0; i < list.num && num < SUGGESTIONS_MAX; i++) {
-		const struct candidate *cand = &list.candidates[i];
+	for (int i = 0; i < search.num && num < SUGGESTIONS_MAX; i++) {
+		const struct candidate *cand = &search.candidates[i];
 		if (!cand->table) {
 			add_suggestion(suggestions, &num, conversion->reading, conversion->surface);
 			continue;
@@ -165,6 +160,6 @@ suggest(const struct dict *dict, const struct history *history,
 			add_suggestion(suggestions, &num, reading, surface);
 		}
 	}
-	free(list.candidates);
+	free(search.candidates);
 	return num;
 }

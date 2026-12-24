@@ -39,6 +39,13 @@
 /* Size of a buffer for any reading in halfwidth, where "が" takes two characters */
 #define POSTCODE_SIZE (READING_MAX * 6 + 1)
 
+/* The reading being converted */
+struct input {
+	const struct dict *dict;
+	const char *reading;
+	int offsets[READING_MAX + 1];  /* of the characters in bytes */
+};
+
 /* A path from a node to the end of a segment */
 struct partial_path {
 	int node;
@@ -83,29 +90,37 @@ is_single_kanji_or_kana(const char *text)
 	return true;
 }
 
-/* Builds the lattice over reading[begin..end) (in characters; offsets maps them to bytes). */
-static void
-build_lattice(struct lattice *lattice, const struct dict *dict, const char *reading,
-		const int *offsets, int begin, int end, uint16_t prev_rid)
+/* Returns the size of the characters begin..end in bytes. */
+static size_t
+input_size(const struct input *input, int begin, int end)
 {
+	return input->offsets[end] - input->offsets[begin];
+}
+
+/* Builds the lattice over the characters begin..end of the input. */
+static void
+build_lattice(struct lattice *lattice, const struct input *input, int begin, int end,
+		uint16_t prev_rid)
+{
+	const struct dict *dict = input->dict;
 	lattice_init(lattice, dict, begin, end, prev_rid);
 	for (int b = begin; b < end; b++) {
 		if (!lattice_is_reachable(lattice, b)) {
 			continue;
 		}
 		int first = lattice->num_nodes;
+		const char *reading = input->reading + input->offsets[b];
 		for (int e = b + 1; e <= end; e++) {
+			size_t size = input_size(input, b, e);
 			for (int t = 0; t < DICT_NUM_WORD_TABLES; t++) {
 				const struct dict_table *table = &dict->tables[t];
-				struct range r = dict_find(table,
-					reading + offsets[b], offsets[e] - offsets[b]);
+				struct range r = dict_find(table, reading, size);
 				for (uint32_t i = r.begin; i < r.end; i++) {
 					lattice_add_word(lattice, table, i, b, e);
 				}
 			}
 			struct number number;
-			if (number_parse(&number, reading + offsets[b], offsets[e] - offsets[b])
-					&& number.is_long) {
+			if (number_parse(&number, reading, size) && number.is_long) {
 				lattice_add(lattice, (struct node){
 					.type = NODE_NUMBER,
 					.begin = b,
@@ -116,21 +131,20 @@ build_lattice(struct lattice *lattice, const struct dict *dict, const char *read
 				});
 			}
 		}
-		lattice_add_unread(lattice, reading + offsets[b], b);
+		lattice_add_unread(lattice, reading, b);
 		lattice_connect(lattice, first);
 	}
 }
 
 /*
- * Finds the best path over reading[begin..end) and stores it in path. Returns
- * the number of nodes.
+ * Finds the best path over the characters begin..end of the input and stores it
+ * in path. Returns the number of nodes.
  */
 static int
-viterbi(const struct dict *dict, const char *reading, const int *offsets,
-		int begin, int end, uint16_t prev_rid, struct node *path)
+viterbi(const struct input *input, int begin, int end, uint16_t prev_rid, struct node *path)
 {
 	struct lattice lattice;
-	build_lattice(&lattice, dict, reading, offsets, begin, end, prev_rid);
+	build_lattice(&lattice, input, begin, end, prev_rid);
 	int len = lattice_best_path(&lattice, path);
 	free(lattice.nodes);
 	return len;
@@ -248,10 +262,10 @@ pop_path(struct path_search *search)
  * the best path of the segment. Returns the number of paths.
  */
 static int
-find_paths(struct path_search *search, const struct lattice *lattice, const struct dict *dict,
+find_paths(struct path_search *search, const struct lattice *lattice,
 		const struct node *best, int num_best, uint16_t next_lid, int found[MAX_EXTENSIONS])
 {
-	int begin = best[0].begin, end = best[num_best - 1].end;
+	const struct dict *dict = lattice->dict;
 	int best_structure_cost = 0;
 	/* Only if the boundaries of the segment are given by the user */
 	bool has_inner_boundary = false;
@@ -263,7 +277,7 @@ find_paths(struct path_search *search, const struct lattice *lattice, const stru
 		+ (best_structure_cost > MIN_STRUCTURE_COST ? best_structure_cost : MIN_STRUCTURE_COST);
 
 	int best_total = INT_MAX;
-	for (int i = lattice->end_heads[end]; i >= 0; i = lattice->nodes[i].next_same_end) {
+	for (int i = lattice->end_heads[lattice->end]; i >= 0; i = lattice->nodes[i].next_same_end) {
 		const struct node *node = &lattice->nodes[i];
 		int cost = dict_connection_cost(dict, node->rid, next_lid);
 		int total = node->total + cost;
@@ -278,7 +292,7 @@ find_paths(struct path_search *search, const struct lattice *lattice, const stru
 		int next = pop_path(search);
 		struct partial_path path = search->paths[next];
 		const struct node *right = &lattice->nodes[path.node];
-		if (right->begin == begin) {
+		if (right->begin == lattice->begin) {
 			found[num_found++] = next;
 			continue;
 		}
@@ -308,11 +322,10 @@ find_paths(struct path_search *search, const struct lattice *lattice, const stru
 }
 
 static void
-append_surface(char *dst, size_t size, const struct node *node,
-		const char *reading, const int *offsets)
+append_surface(char *dst, size_t size, const struct node *node, const struct input *input)
 {
-	const char *node_reading = reading + offsets[node->begin];
-	size_t node_reading_len = offsets[node->end] - offsets[node->begin];
+	const char *node_reading = input->reading + input->offsets[node->begin];
+	size_t node_reading_len = input_size(input, node->begin, node->end);
 	switch (node->type) {
 	case NODE_WORD: {
 		char surface[DICT_STRING_SIZE];
@@ -344,14 +357,14 @@ append_surface(char *dst, size_t size, const struct node *node,
  * in one kanji must be the whole content word, or "一緒" would become "1緒".
  */
 static void
-add_word_candidate(struct segment *seg, const char *reading, const int *offsets,
-		int content_end, const char *text)
+add_word_candidate(struct segment *seg, const struct input *input, int content_end,
+		const char *text)
 {
 	segment_add_candidate(seg, text);
 	for (int end = seg->end; end > seg->begin; end--) {
 		struct number number;
-		size_t len = offsets[end] - offsets[seg->begin];
-		if (number_parse(&number, reading + offsets[seg->begin], len)
+		if (number_parse(&number, input->reading + input->offsets[seg->begin],
+					input_size(input, seg->begin, end))
 				&& (number.is_long || end == content_end)
 				&& !strncmp(text, number.kanji, strlen(number.kanji))) {
 			const char *rest = text + strlen(number.kanji);
@@ -438,10 +451,10 @@ add_symbols(struct segment *seg, const struct dict_table *table, const char *rea
  * segment.
  */
 static void
-fill_candidates(struct segment *seg, const struct dict *dict, const char *reading,
-		const int *offsets, const struct node *nodes, int num_nodes,
-		uint16_t prev_rid, uint16_t next_lid)
+fill_candidates(struct segment *seg, const struct input *input, const struct node *nodes,
+		int num_nodes, uint16_t prev_rid, uint16_t next_lid)
 {
+	const struct dict *dict = input->dict;
 	seg->lid = nodes[0].lid;
 	seg->rid = nodes[num_nodes - 1].rid;
 	seg->cost = 0;
@@ -454,16 +467,17 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 	seg->pool_used = 0;
 
 	char text[1024] = "", suffix[1024] = "";
-	append_surface(text, sizeof(text), &nodes[0], reading, offsets);
+	append_surface(text, sizeof(text), &nodes[0], input);
 	for (int i = 1; i < num_nodes; i++) {
-		append_surface(suffix, sizeof(suffix), &nodes[i], reading, offsets);
+		append_surface(suffix, sizeof(suffix), &nodes[i], input);
 	}
 	str_append(text, sizeof(text), suffix);
 
 	char seg_reading[READING_MAX * 4 + 1] = "";
-	memcpy(seg_reading, reading + offsets[seg->begin], offsets[seg->end] - offsets[seg->begin]);
+	memcpy(seg_reading, input->reading + input->offsets[seg->begin],
+		input_size(input, seg->begin, seg->end));
 	add_addresses(seg, &dict->tables[DICT_ADDRESS], seg_reading);
-	add_word_candidate(seg, reading, offsets, nodes[0].end, text);
+	add_word_candidate(seg, input, nodes[0].end, text);
 
 	const struct dict_table *symbols = &dict->tables[DICT_SYMBOL];
 	const struct dict_table *emoji = &dict->tables[DICT_EMOJI];
@@ -474,21 +488,20 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 	struct range found_emoji = find_symbols(emoji, seg_reading);
 	int max_position = found_emoji.begin < found_emoji.end ? EMOJI_POSITION : CANDIDATES_MAX;
 	struct date_texts dates;
-	date_find(&dates, reading + offsets[seg->begin], offsets[nodes[0].end] - offsets[seg->begin]);
+	date_find(&dates, seg_reading, input_size(input, seg->begin, nodes[0].end));
 
 	struct lattice lattice;
-	build_lattice(&lattice, dict, reading, offsets, seg->begin, seg->end, prev_rid);
+	build_lattice(&lattice, input, seg->begin, seg->end, prev_rid);
 	struct path_search search = {0};
 	int found[MAX_EXTENSIONS];
-	int num_found = find_paths(&search, &lattice, dict, nodes, num_nodes, next_lid, found);
+	int num_found = find_paths(&search, &lattice, nodes, num_nodes, next_lid, found);
 
 	bool added_dates = false, added_symbols = false;
 	for (int i = 0; i <= num_found && !is_full(seg); i++) {
 		bool is_last = i == num_found;
 		text[0] = '\0';
 		for (int p = is_last ? -1 : found[i]; p >= 0; p = search.paths[p].next) {
-			append_surface(text, sizeof(text), &lattice.nodes[search.paths[p].node],
-				reading, offsets);
+			append_surface(text, sizeof(text), &lattice.nodes[search.paths[p].node], input);
 		}
 		if (!added_dates && (is_last || seg->num_candidates >= DATE_POSITION)) {
 			for (int k = 0; k < dates.num; k++) {
@@ -505,7 +518,7 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 		}
 		if (!is_last) {
 			int content_end = lattice.nodes[search.paths[found[i]].node].end;
-			add_word_candidate(seg, reading, offsets, content_end, text);
+			add_word_candidate(seg, input, content_end, text);
 		}
 	}
 	add_symbols(seg, symbols, seg_reading, CANDIDATES_MAX);
@@ -556,53 +569,47 @@ int
 convert(const struct dict *dict, const char *reading, int begin, uint16_t prev_rid,
 		struct segment *segs, int num_fixed)
 {
-	int offsets[READING_MAX + 1];
-	int len = utf8_offsets(reading, offsets, READING_MAX);
+	struct input input = {.dict = dict, .reading = reading};
+	int len = utf8_offsets(reading, input.offsets, READING_MAX);
 	assert(len >= 0);
 
 	/* Keep a reading of symbols together, e.g. "ー＞" for "→", and a postcode */
-	struct range symbols = find_symbols(&dict->tables[DICT_SYMBOL], reading + offsets[begin]);
+	const char *rest = reading + input.offsets[begin];
+	struct range symbols = find_symbols(&dict->tables[DICT_SYMBOL], rest);
 	char postcode[POSTCODE_SIZE];
-	struct range addresses = find_addresses(&dict->tables[DICT_ADDRESS],
-		reading + offsets[begin], postcode);
+	struct range addresses = find_addresses(&dict->tables[DICT_ADDRESS], rest, postcode);
 	if (num_fixed == 0 && (symbols.begin < symbols.end || addresses.begin < addresses.end)) {
 		segs[0].begin = begin;
 		segs[0].end = len;
 		num_fixed = 1;
 	}
 
-	/* The best path and the segment each node belongs to */
 	struct node path[READING_MAX];
-	int path_seg[READING_MAX];
 	int path_len = 0;
 	uint16_t rid = prev_rid;
-
 	for (int i = 0; i < num_fixed; i++) {
-		int n = viterbi(dict, reading, offsets, segs[i].begin, segs[i].end, rid, path + path_len);
-		for (int k = 0; k < n; k++) {
-			path_seg[path_len++] = i;
-		}
+		path_len += viterbi(&input, segs[i].begin, segs[i].end, rid, path + path_len);
 		rid = path[path_len - 1].rid;
 	}
 
 	int num_segs = num_fixed;
 	int free_begin = num_fixed > 0 ? segs[num_fixed - 1].end : begin;
 	if (free_begin < len) {
-		int n = viterbi(dict, reading, offsets, free_begin, len, rid, path + path_len);
-		for (int k = 0; k < n; k++, path_len++) {
-			if (k == 0 || is_segment_boundary(dict, &path[path_len - 1], &path[path_len])) {
-				segs[num_segs++].begin = path[path_len].begin;
+		int i = path_len;
+		path_len += viterbi(&input, free_begin, len, rid, path + path_len);
+		for (; i < path_len; i++) {
+			if (path[i].begin == free_begin
+					|| is_segment_boundary(dict, &path[i - 1], &path[i])) {
+				segs[num_segs++].begin = path[i].begin;
 			}
-			segs[num_segs - 1].end = path[path_len].end;
-			path_seg[path_len] = num_segs - 1;
+			segs[num_segs - 1].end = path[i].end;
 		}
 	}
 
-	for (int first = 0, last; first < path_len; first = last) {
-		for (last = first; last < path_len && path_seg[last] == path_seg[first]; last++) {
+	for (int i = 0, first = 0, last; i < num_segs; i++, first = last) {
+		for (last = first; last < path_len && path[last].end <= segs[i].end; last++) {
 		}
-		fill_candidates(&segs[path_seg[first]], dict, reading, offsets,
-			path + first, last - first,
+		fill_candidates(&segs[i], &input, path + first, last - first,
 			first > 0 ? path[first - 1].rid : prev_rid,
 			last < path_len ? path[last].lid : BOS_EOS_ID);
 	}

@@ -112,6 +112,17 @@ utf8_offsets(const char *s, int *offsets, int max)
 	return len;
 }
 
+int
+utf8_len(const char *s)
+{
+	int len = 0;
+	while (*s) {
+		utf8_next(&s);
+		len++;
+	}
+	return len;
+}
+
 void
 str_append(char *dst, size_t size, const char *src)
 {

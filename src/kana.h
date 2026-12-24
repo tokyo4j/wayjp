@@ -16,6 +16,9 @@ uint32_t utf8_next(const char **s);
 /* Encodes cp into out (at least 4 bytes) and returns the number of bytes. */
 int utf8_encode(uint32_t cp, char *out);
 
+/* Returns the number of characters. */
+int utf8_len(const char *s);
+
 /*
  * Stores the byte offsets of the characters of s and of its end. Returns the
  * number of characters, or -1 if there are more than max.

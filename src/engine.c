@@ -411,18 +411,13 @@ set_mode(struct engine *e, enum input_mode mode)
 static void
 switch_kana_mode(struct engine *e)
 {
-	switch (e->composer.mode) {
-	case MODE_HIRAGANA:
-		set_mode(e, MODE_KATAKANA);
-		break;
-	case MODE_KATAKANA:
-		set_mode(e, MODE_HALF_KATAKANA);
-		break;
-	case MODE_HALF_KATAKANA:
-	case MODE_ALPHANUMERIC:
-		set_mode(e, MODE_HIRAGANA);
-		break;
-	}
+	static const enum input_mode next[] = {
+		[MODE_HIRAGANA] = MODE_KATAKANA,
+		[MODE_KATAKANA] = MODE_HALF_KATAKANA,
+		[MODE_HALF_KATAKANA] = MODE_HIRAGANA,
+		[MODE_ALPHANUMERIC] = MODE_HIRAGANA,
+	};
+	set_mode(e, next[e->composer.mode]);
 }
 
 /* Inserts a space as wide as the characters of the mode */
@@ -661,19 +656,11 @@ engine_candidates(const struct engine *e)
 const char *
 engine_mode_label(const struct engine *e)
 {
-	if (!e->enabled) {
-		return "A";
-	}
-	switch (e->composer.mode) {
-	case MODE_HIRAGANA:
-		return "あ";
-	case MODE_KATAKANA:
-		return "ア";
-	case MODE_HALF_KATAKANA:
-		return "_ｱ";
-	case MODE_ALPHANUMERIC:
-		return "_A";
-	}
-	assert(false);
-	return NULL;
+	static const char *const labels[] = {
+		[MODE_HIRAGANA] = "あ",
+		[MODE_KATAKANA] = "ア",
+		[MODE_HALF_KATAKANA] = "_ｱ",
+		[MODE_ALPHANUMERIC] = "_A",
+	};
+	return e->enabled ? labels[e->composer.mode] : "A";
 }

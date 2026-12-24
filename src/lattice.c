@@ -97,26 +97,35 @@ lattice_add_unread(struct lattice *lattice, const char *text, int begin)
 	});
 }
 
+/*
+ * Finds the best path ending at pos and followed by a word with the left POS id
+ * lid. Returns its last node, or -1 if pos is the beginning, and stores its cost
+ * including the connection in total.
+ */
+static int
+find_best_prev(const struct lattice *lattice, int pos, uint16_t lid, int *total)
+{
+	const struct node *nodes = lattice->nodes;
+	int best = -1;
+	*total = pos == lattice->begin
+		? dict_connection_cost(lattice->dict, lattice->prev_rid, lid) : INT_MAX;
+	/* From the last added node, so <= prefers the first added one on ties */
+	for (int i = lattice->end_heads[pos]; i >= 0; i = nodes[i].next_same_end) {
+		int cost = nodes[i].total + dict_connection_cost(lattice->dict, nodes[i].rid, lid);
+		if (cost <= *total) {
+			*total = cost;
+			best = i;
+		}
+	}
+	return best;
+}
+
 void
 lattice_connect(struct lattice *lattice, int first)
 {
-	struct node *nodes = lattice->nodes;
 	for (int i = first; i < lattice->num_nodes; i++) {
-		struct node *node = &nodes[i];
-		node->prev = -1;
-		node->total = INT_MAX;
-		if (node->begin == lattice->begin) {
-			node->total = dict_connection_cost(lattice->dict, lattice->prev_rid, node->lid);
-		}
-		/* From the last added node, so <= prefers the first added one on ties */
-		for (int j = lattice->end_heads[node->begin]; j >= 0; j = nodes[j].next_same_end) {
-			int total = nodes[j].total
-				+ dict_connection_cost(lattice->dict, nodes[j].rid, node->lid);
-			if (total <= node->total) {
-				node->total = total;
-				node->prev = j;
-			}
-		}
+		struct node *node = &lattice->nodes[i];
+		node->prev = find_best_prev(lattice, node->begin, node->lid, &node->total);
 		node->total += node->cost;
 		node->next_same_end = lattice->end_heads[node->end];
 		lattice->end_heads[node->end] = i;
@@ -127,15 +136,8 @@ int
 lattice_best_path(const struct lattice *lattice, struct node path[READING_MAX])
 {
 	const struct node *nodes = lattice->nodes;
-	int best = -1, best_total = INT_MAX;
-	for (int j = lattice->end_heads[lattice->end]; j >= 0; j = nodes[j].next_same_end) {
-		int total = nodes[j].total
-			+ dict_connection_cost(lattice->dict, nodes[j].rid, BOS_EOS_ID);
-		if (total <= best_total) {
-			best_total = total;
-			best = j;
-		}
-	}
+	int total;
+	int best = find_best_prev(lattice, lattice->end, BOS_EOS_ID, &total);
 	assert(best >= 0);
 
 	int len = 0;

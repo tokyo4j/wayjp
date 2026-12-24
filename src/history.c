@@ -20,10 +20,8 @@ add_entry(struct history *history, const char *reading, const char *surface)
 			return;
 		}
 	}
-	if (history->num_entries == history->cap) {
-		history->cap = history->cap ? history->cap * 2 : 256;
-		history->entries = realloc(history->entries, history->cap * sizeof(*history->entries));
-	}
+	history->entries = realloc(history->entries,
+		(history->num_entries + 1) * sizeof(*history->entries));
 	history->entries[history->num_entries++] = (struct history_entry){
 		.reading = strdup(reading),
 		.surface = strdup(surface),

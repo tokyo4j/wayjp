@@ -21,7 +21,6 @@ struct history {
 	FILE *file;
 	struct history_entry *entries;
 	int num_entries;
-	int cap;
 };
 
 /*

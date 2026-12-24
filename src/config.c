@@ -39,12 +39,8 @@ open_file(void)
 static int
 word_cost(const char *reading)
 {
-	int len = 0;
-	while (*reading && len < SHORT_READING_LEN) {
-		utf8_next(&reading);
-		len++;
-	}
-	return WORD_COST + (SHORT_READING_LEN - len) * SHORT_READING_PENALTY;
+	int missing = SHORT_READING_LEN - utf8_len(reading);
+	return WORD_COST + (missing > 0 ? missing : 0) * SHORT_READING_PENALTY;
 }
 
 static bool
@@ -72,7 +68,7 @@ next_word(char **s)
 static uint32_t
 parse(char *text, uint16_t pos_id, struct config *config, struct dict_word **words)
 {
-	uint32_t num_words = 0, cap = 0;
+	uint32_t num_words = 0;
 	char *line;
 	for (int line_num = 1; (line = strsep(&text, "\n")); line_num++) {
 		if (line[0] == '\0' || line[0] == '#') {
@@ -88,10 +84,7 @@ parse(char *text, uint16_t pos_id, struct config *config, struct dict_word **wor
 			const char *reading = next_word(&value);
 			const char *surface = value;
 			if (surface && is_valid_string(reading) && is_valid_string(surface)) {
-				if (num_words == cap) {
-					cap = cap ? cap * 2 : 256;
-					*words = realloc(*words, cap * sizeof(**words));
-				}
+				*words = realloc(*words, (num_words + 1) * sizeof(**words));
 				(*words)[num_words++] = (struct dict_word){
 					.reading = reading,
 					.surface = surface,
