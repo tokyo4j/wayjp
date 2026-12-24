@@ -1,20 +1,40 @@
 # wayjp
 
-A simple Japanese input method for Wayland, written in C.
+A small Japanese input method for Wayland, written in C.
 
-It runs as a single process without an input method framework such as fcitx5 or
-IBus. The conversion engine is its own, and uses the dictionary data of
-[mozc](https://github.com/google/mozc), which is embedded in the executable.
+wayjp is mostly a reimplementation of [mozc](https://github.com/google/mozc) and
+the parts of [fcitx5](https://github.com/fcitx/fcitx5) needed to use it on
+Wayland, in a single process and several thousand lines of code:
+
+- From mozc: the conversion algorithm, the dictionary data, the romaji table and
+  the key bindings, which are a subset of its MS-IME ones.
+- From fcitx5: the role of the input method framework, i.e. talking to the
+  compositor, showing the candidates and the tray icon.
+
+It aims to be simple rather than complete. If you need other languages, X11, a
+settings GUI or the rest of mozc's features, use fcitx5 with mozc instead.
 
 ## Features
 
 - Romaji input with conversion by segments
 - Suggestions while typing, from the dictionary and previously committed text
 - Learning of the picked candidates
-- Conversion of numbers, dates, symbols, emoji and postcodes
 - Reconversion of the selected text
-- User dictionary
-- Tray icon that shows the input mode
+- Hiragana, katakana, halfwidth katakana and alphanumeric modes
+- User dictionary and configurable key bindings
+- Tray icon that shows the input mode, and turns the IME on or off when clicked
+- Conversion of numbers, dates, symbols, emoji and postcodes
+
+For example:
+
+| Typed | Candidates include |
+| --- | --- |
+| `nijuusan` | 二十三, 23 |
+| `123en` | １２３円 |
+| `kyou` | 今日, and today's date in several formats |
+| `yajirusi` | 矢印, →, ← |
+| `arigatou` | ありがとう, 🙏 |
+| `100-0001` | 東京都千代田区千代田 |
 
 See [progress.md](progress.md) for details and what is not planned.
 
@@ -48,7 +68,7 @@ Settings. KWin starts it automatically.
 ## Usage
 
 The IME is off at first. Turn it on with Zenkaku/Hankaku, Alt+\` or a click on
-the tray icon. The key bindings are a subset of those of MS-IME:
+the tray icon. The main keys are:
 
 | Key | While typing | While converting |
 | --- | --- | --- |
@@ -67,6 +87,7 @@ When nothing is typed:
 
 | Key | Action |
 | --- | --- |
+| Shift+Space | Insert a halfwidth space |
 | Henkan | Reconvert the selected text |
 | Muhenkan | Cycle through hiragana, katakana and halfwidth katakana |
 | Eisu (Caps Lock), Shift+Muhenkan | Toggle the alphanumeric mode |
@@ -76,8 +97,8 @@ See `default_bindings` in [src/keymap.c](src/keymap.c) for all of them, and
 
 ## Configuration
 
-`~/.config/wayjp/config` is loaded at startup. It sets the font of the popup, the
-user dictionary and key bindings. Start from
+`~/.config/wayjp/config` sets the font of the popup, the user dictionary and key
+bindings. It is loaded at startup, so restart wayjp to apply changes. Start from
 [data/config.example](data/config.example), which is also installed in
 `/usr/share/doc/wayjp/` or `/usr/local/share/doc/wayjp/`:
 
@@ -86,9 +107,12 @@ mkdir -p ~/.config/wayjp
 cp -i data/config.example ~/.config/wayjp/config
 ```
 
+### History
+
 The history is saved in `~/.local/state/wayjp/` as plain text: `history.tsv` has
 the picked candidates, and `commits.tsv` has the committed conversions. Nothing
-is recorded in password fields or those marked as sensitive.
+is recorded in password fields or those marked as sensitive. To forget
+everything, stop wayjp and delete the files.
 
 ### Key bindings
 
@@ -135,7 +159,9 @@ echo watashihanihongowonyuuryokushimasu | build/convert
 
 ## License
 
-[MIT](LICENSE). The data in `data/mozc/` is under
-[its own licenses](data/mozc/LICENSE). `data/postcode.tsv` is generated from the
-[data of Japan Post](https://www.post.japanpost.jp/zipcode/download.html), on
-which it does not claim copyright.
+[MIT](LICENSE), except for what comes from mozc: the data in `data/mozc/`, and the
+tables in `src/` marked as such. They are under
+[their own licenses](data/mozc/LICENSE).
+
+`data/postcode.tsv` is generated from the [data of Japan Post](https://www.post.japanpost.jp/zipcode/download.html),
+on which it does not claim copyright.
