@@ -16,8 +16,9 @@
 /* Word cost of a generated number, which competes with words like "三重苦" */
 #define NUMBER_COST 5000
 #define BOS_EOS_ID 0
-/* Symbols and emoji are offered after this number of candidates */
+/* Symbols and emoji are offered after these numbers of candidates */
 #define SYMBOL_POSITION 3
+#define EMOJI_POSITION 6
 /* The number of them offered there, leaving the rest to the end */
 #define PROMOTED_SYMBOLS 6
 #define PROMOTED_EMOJI 3
@@ -63,6 +64,34 @@ static bool
 is_fullwidth_digit(uint32_t cp)
 {
 	return cp >= 0xff10 && cp <= 0xff19;
+}
+
+static bool
+is_kanji(uint32_t cp)
+{
+	return (cp >= 0x3400 && cp <= 0x9fff) || (cp >= 0xf900 && cp <= 0xfaff)
+		|| (cp >= 0x20000 && cp <= 0x3ffff);
+}
+
+static bool
+is_kana(uint32_t cp)
+{
+	return cp >= 0x3041 && cp <= 0x30ff;
+}
+
+static bool
+is_single_kanji_or_kana(const char *s)
+{
+	const char *p = s;
+	if (is_kanji(utf8_next(&p)) && *p == '\0') {
+		return true;
+	}
+	while (*s) {
+		if (!is_kana(utf8_next(&s))) {
+			return false;
+		}
+	}
+	return true;
 }
 
 /* Returns the number of leading characters of s that satisfy pred, up to max. */
@@ -405,8 +434,18 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 	memcpy(seg_reading, reading + offsets[seg->begin], offsets[seg->end] - offsets[seg->begin]);
 	const struct dict_table *symbols = &dict->tables[DICT_SYMBOL];
 	const struct dict_table *emoji = &dict->tables[DICT_EMOJI];
+	/*
+	 * Like mozc, offer symbols after the single kanji and kana that follow, as
+	 * symbols include rare kanji such as "齒" for "は", but not after emoji.
+	 */
+	int max_position = find_symbols(emoji, seg_reading) ? EMOJI_POSITION : CANDIDATES_MAX;
 	int next = 0;
-	for (; next < num_cands && seg->num_candidates < SYMBOL_POSITION; next++) {
+	for (; next < num_cands && !is_full(seg); next++) {
+		if (seg->num_candidates >= max_position
+				|| (seg->num_candidates >= SYMBOL_POSITION
+					&& !is_single_kanji_or_kana(cands[next].surface))) {
+			break;
+		}
 		add_scored_candidate(seg, reading, offsets, &cands[next]);
 	}
 	add_symbols(seg, symbols, seg_reading, PROMOTED_SYMBOLS);
