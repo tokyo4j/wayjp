@@ -36,8 +36,6 @@ For example:
 | `arigatou` | ありがとう, 🙏 |
 | `100-0001` | 東京都千代田区千代田 |
 
-See [progress.md](progress.md) for details and what is not planned.
-
 ## Requirements
 
 The compositor must support `input-method-unstable-v1`, `viewporter` and
