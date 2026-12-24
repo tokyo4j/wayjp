@@ -76,18 +76,14 @@ See `default_bindings` in [src/keymap.c](src/keymap.c) for all of them, and
 
 ## Configuration
 
-`~/.config/wayjp/config` is loaded at startup:
+`~/.config/wayjp/config` is loaded at startup. It sets the font of the popup, the
+user dictionary and key bindings. Start from
+[data/config.example](data/config.example), which is also installed in
+`/usr/share/doc/wayjp/` or `/usr/local/share/doc/wayjp/`:
 
-```
-# Font of the popup
-font Sans 12
-
-# User dictionary: word <reading in hiragana> <surface>
-word うぇいじぇーぴー wayjp
-
-# Key binding: bind <states> <key> <command>
-bind off Ctrl+space ime-on
-bind precomposition,composition,conversion Ctrl+space ime-off
+```sh
+mkdir -p ~/.config/wayjp
+cp -i data/config.example ~/.config/wayjp/config
 ```
 
 The history is saved in `~/.local/state/wayjp/` as plain text: `history.tsv` has
@@ -96,8 +92,8 @@ is recorded in password fields or those marked as sensitive.
 
 ### Key bindings
 
-`bind` lines are added to the default bindings, and later ones take precedence.
-The command `none` removes a binding.
+`bind <states> <key> <command>` lines are added to the default bindings, and
+later ones take precedence. The command `none` removes a binding.
 
 A key is an XKB keysym name, as shown by `xkbcli interactive-wayland`, optionally
 after `Shift+`, `Ctrl+` and `Alt+`. Keys other than letters and Tab have to be written

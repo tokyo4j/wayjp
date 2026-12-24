@@ -122,6 +122,8 @@ executable('wayjp',
 # Lets KWin offer wayjp as a virtual keyboard (input method)
 install_data('data/wayjp.desktop', install_dir : get_option('datadir') / 'applications')
 
+install_data('data/config.example', install_dir : get_option('datadir') / 'doc/wayjp')
+
 license_dir = get_option('datadir') / 'licenses/wayjp'
 install_data('LICENSE', install_dir : license_dir)
 install_data('data/mozc/LICENSE', install_dir : license_dir, rename : 'LICENSE.mozc')

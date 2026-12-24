@@ -1,0 +1,26 @@
+# Example configuration of wayjp. Copy it to ~/.config/wayjp/config, and restart
+# wayjp to apply changes. Comments must be on their own lines.
+
+# Font of the popup, as a Pango font description
+font Sans 12
+
+# User dictionary: word <reading in hiragana> <surface>
+#word うぇいじぇーぴー wayjp
+#word めーる user@example.com
+
+# Key bindings, added to the default ones: bind <states> <key> <command>
+# See README.md for the available states and commands.
+
+# Toggle the IME with Ctrl+Space
+#bind off Ctrl+space ime-on
+#bind precomposition,composition,conversion Ctrl+space ime-off
+
+# Turn the IME on with Henkan and off with Muhenkan
+#bind off Henkan ime-on
+#bind precomposition,composition,conversion Muhenkan ime-off
+
+# Always insert a halfwidth space
+#bind precomposition space insert-half-space
+
+# Remove a default binding
+#bind composition,conversion Ctrl+h none
