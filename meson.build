@@ -86,6 +86,7 @@ engine_src = [dict_data, files(
   'src/kana.c',
   'src/number.c',
   'src/romaji_table.c',
+  'src/user_dict.c',
 )]
 
 executable('wayjp',

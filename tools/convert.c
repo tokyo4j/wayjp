@@ -1,6 +1,7 @@
 /*
  * Types each line of stdin as romaji into the engine, converts it, and
- * prints the segments with their candidates. For testing the engine.
+ * prints the segments with their candidates. For testing the engine. The user
+ * dictionary is loaded, so set XDG_CONFIG_HOME for reproducible results.
  *
  * Usage: convert < input
  */
@@ -8,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "engine.h"
+#include "user_dict.h"
 
 #define PRINTED_CANDIDATES 8
 
@@ -16,6 +18,10 @@ main(void)
 {
 	struct dict dict;
 	dict_init(&dict);
+	if (!user_dict_init(&dict)) {
+		perror("failed to read the user dictionary");
+		return 1;
+	}
 	/* Left empty, since nothing is committed */
 	struct history history = {0};
 	struct engine *engine = malloc(sizeof(*engine));

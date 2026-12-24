@@ -14,6 +14,7 @@
 #include "input-method-unstable-v1-client-protocol.h"
 #include "popup.h"
 #include "text-input-unstable-v1-client-protocol.h"
+#include "user_dict.h"
 
 #define KEY_COUNT 0x300  /* KEY_CNT in linux/input-event-codes.h */
 /*
@@ -428,6 +429,10 @@ main(void)
 {
 	struct dict dict;
 	dict_init(&dict);
+	if (!user_dict_init(&dict)) {
+		perror("failed to read the user dictionary");
+		return 1;
+	}
 	struct history history;
 	if (!history_init(&history)) {
 		perror("failed to open the history");

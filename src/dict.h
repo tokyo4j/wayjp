@@ -22,7 +22,7 @@ struct dict_header {
 	uint32_t num_readings;
 	uint32_t num_entries;
 	uint32_t strings_size;
-	/* POS id used for characters not in the dictionary */
+	/* POS id of general nouns, used for unknown characters and user words */
 	uint32_t unknown_id;
 	/* POS ids of numbers in digits and in kanji */
 	uint32_t arabic_number_id;
@@ -42,23 +42,34 @@ struct dict_entry {
 	uint16_t padding;
 };
 
-struct dict {
-	uint32_t num_ids;
+/* Words indexed by reading */
+struct dict_table {
 	uint32_t num_readings;
+	const struct dict_reading *readings;
+	const struct dict_entry *entries;
+	const char *strings;
+};
+
+enum dict_table_type {
+	DICT_SYSTEM,
+	DICT_USER,  /* empty unless loaded by user_dict_init() */
+	DICT_NUM_TABLES,
+};
+
+struct dict {
+	struct dict_table tables[DICT_NUM_TABLES];
+	uint32_t num_ids;
 	uint16_t unknown_id;
 	uint16_t arabic_number_id;
 	uint16_t kanji_number_id;
-	const struct dict_reading *readings;
-	const struct dict_entry *entries;
 	const int16_t *connection;
 	const uint8_t *boundary;
-	const char *strings;
 };
 
 void dict_init(struct dict *dict);
 
 /* Returns the reading exactly matching key[0..len), or NULL. */
-const struct dict_reading *dict_find(const struct dict *dict, const char *key, size_t len);
+const struct dict_reading *dict_find(const struct dict_table *table, const char *key, size_t len);
 
 /* Cost of connecting a word with right id rid to a word with left id lid. */
 static inline int

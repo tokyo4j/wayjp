@@ -15,8 +15,9 @@ Planned features, in order. See `refs/mozc` for how mozc implements them.
     move previous picks to the top of the candidates.
   - Choices are per segment including particles, so picking `橋を` does not
     affect `はしが`.
-- [ ] **4. User dictionary**
-  - A plain TSV file whose words are added to the lattice in `viterbi()`.
+- [x] **4. User dictionary**
+  - Load `reading → surface` lines from `~/.config/wayjp/dictionary.tsv` at
+    startup, and add them to the lattice in `viterbi()` as nouns.
 - [ ] **5. Symbols, emoji and single kanji**
   - Compile mozc's tables into the dictionary with `mkdict`, so that e.g.
     `yajirusi` offers `→`.

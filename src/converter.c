@@ -28,7 +28,7 @@ struct node {
 	/* Viterbi state */
 	int total;          /* cost of the best path from BOS to this node */
 	int prev;           /* best previous node, or -1 for BOS */
-	int next_same_end;  /* next node ending at the same position, or -1 */
+	int next_same_end;  /* node added before this one with the same end, or -1 */
 };
 
 struct candidate {
@@ -95,20 +95,23 @@ viterbi(const struct dict *dict, const char *reading, const int *offsets,
 		int num_digits = span(reading + offsets[b], end - b, is_fullwidth_digit);
 		int num_latin = span(reading + offsets[b], end - b, is_ascii);
 		for (int e = b + 1; e <= end; e++) {
-			const struct dict_reading *r = dict_find(dict,
-				reading + offsets[b], offsets[e] - offsets[b]);
-			for (uint32_t i = 0; r && i < r->count; i++) {
-				const struct dict_entry *entry = &dict->entries[r->first + i];
-				const char *surface = dict->strings + entry->surface;
-				add_node(&nodes, &num_nodes, &cap, (struct node){
-					.begin = b,
-					.end = e,
-					.lid = entry->lid,
-					.rid = entry->rid,
-					.cost = entry->cost,
-					.surface = surface,
-					.surface_len = strlen(surface),
-				});
+			for (int t = 0; t < DICT_NUM_TABLES; t++) {
+				const struct dict_table *table = &dict->tables[t];
+				const struct dict_reading *r = dict_find(table,
+					reading + offsets[b], offsets[e] - offsets[b]);
+				for (uint32_t i = 0; r && i < r->count; i++) {
+					const struct dict_entry *entry = &table->entries[r->first + i];
+					const char *surface = table->strings + entry->surface;
+					add_node(&nodes, &num_nodes, &cap, (struct node){
+						.begin = b,
+						.end = e,
+						.lid = entry->lid,
+						.rid = entry->rid,
+						.cost = entry->cost,
+						.surface = surface,
+						.surface_len = strlen(surface),
+					});
+				}
 			}
 			struct number number;
 			if (number_parse(&number, reading + offsets[b], offsets[e] - offsets[b])
@@ -143,10 +146,11 @@ viterbi(const struct dict *dict, const char *reading, const int *offsets,
 			if (b == begin) {
 				node->total = dict_connection_cost(dict, prev_rid, node->lid);
 			}
+			/* From the last added node, so <= prefers the first added one on ties */
 			for (int j = end_heads[b]; j >= 0; j = nodes[j].next_same_end) {
 				int total = nodes[j].total
 					+ dict_connection_cost(dict, nodes[j].rid, node->lid);
-				if (total < node->total) {
+				if (total <= node->total) {
 					node->total = total;
 					node->prev = j;
 				}
@@ -160,7 +164,7 @@ viterbi(const struct dict *dict, const char *reading, const int *offsets,
 	int best = -1, best_total = INT_MAX;
 	for (int j = end_heads[end]; j >= 0; j = nodes[j].next_same_end) {
 		int total = nodes[j].total + dict_connection_cost(dict, nodes[j].rid, BOS_EOS_ID);
-		if (total < best_total) {
+		if (total <= best_total) {
 			best_total = total;
 			best = j;
 		}
@@ -243,22 +247,25 @@ add_scored(struct candidate **cands, int *num, const struct dict *dict,
 		const char *reading, const int *offsets, int begin, int end,
 		const char *suffix, uint16_t prev_rid, uint16_t next_lid)
 {
-	const struct dict_reading *r = dict_find(dict, reading + offsets[begin],
-		offsets[end] - offsets[begin]);
-	if (!r) {
-		return;
-	}
-	*cands = realloc(*cands, (*num + r->count) * sizeof(**cands));
-	for (uint32_t i = 0; i < r->count; i++) {
-		const struct dict_entry *entry = &dict->entries[r->first + i];
-		(*cands)[(*num)++] = (struct candidate){
-			.surface = dict->strings + entry->surface,
-			.suffix = suffix,
-			.content_end = end,
-			.cost = entry->cost
-				+ dict_connection_cost(dict, prev_rid, entry->lid)
-				+ dict_connection_cost(dict, entry->rid, next_lid),
-		};
+	for (int t = 0; t < DICT_NUM_TABLES; t++) {
+		const struct dict_table *table = &dict->tables[t];
+		const struct dict_reading *r = dict_find(table, reading + offsets[begin],
+			offsets[end] - offsets[begin]);
+		if (!r) {
+			continue;
+		}
+		*cands = realloc(*cands, (*num + r->count) * sizeof(**cands));
+		for (uint32_t i = 0; i < r->count; i++) {
+			const struct dict_entry *entry = &table->entries[r->first + i];
+			(*cands)[(*num)++] = (struct candidate){
+				.surface = table->strings + entry->surface,
+				.suffix = suffix,
+				.content_end = end,
+				.cost = entry->cost
+					+ dict_connection_cost(dict, prev_rid, entry->lid)
+					+ dict_connection_cost(dict, entry->rid, next_lid),
+			};
+		}
 	}
 }
 
