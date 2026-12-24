@@ -55,14 +55,6 @@ UI:
 - [x] Tray icon
   - Shows the input mode, and clicking it turns the IME on or off.
 
-Configuration (keep it minimal):
-
-- [ ] Keymap
-- [ ] Romaji table
-- [ ] Kana input
-- [ ] Font
-- [ ] Punctuation style
-
 ## Not planned
 
 - Calculator
