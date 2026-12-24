@@ -201,8 +201,9 @@ popup_show_candidates(struct popup *popup, const struct segment *seg)
 	}
 
 	/*
-	 * Rows of candidates with their numbers, followed by the position. The
-	 * numbers of suggestions cannot be typed until one of them is selected.
+	 * Rows of candidates with their numbers, followed by the position. Both are
+	 * omitted for suggestions until one of them is selected, as the numbers
+	 * cannot be typed before that.
 	 */
 	struct row *rows = popup->rows;
 	for (int i = 0; i < count; i++) {
@@ -214,14 +215,13 @@ popup_show_candidates(struct popup *popup, const struct segment *seg)
 		}
 		rows[i].style = first + i == seg->selected ? ROW_SELECTED : ROW_NORMAL;
 	}
+	popup->num_rows = count;
 	if (selecting) {
-		snprintf(rows[count].text, sizeof(rows[count].text), "%d/%d",
+		struct row *position = &rows[popup->num_rows++];
+		snprintf(position->text, sizeof(position->text), "%d/%d",
 			seg->selected + 1, seg->num_candidates);
-	} else {
-		snprintf(rows[count].text, sizeof(rows[count].text), "Tabキーで選択");
+		position->style = ROW_DIM;
 	}
-	rows[count].style = ROW_DIM;
-	popup->num_rows = count + 1;
 	draw_rows(popup);
 }
 
