@@ -79,29 +79,78 @@ create_layout(cairo_t *cr, const struct popup *popup, const char *text)
 	return layout;
 }
 
-static void
-draw_rows(struct popup *popup)
-{
-	const struct row *rows = popup->rows;
-	int num_rows = popup->num_rows;
+/* Size of a line of text in logical pixels */
+struct extents {
+	int width;
+	int ascent, descent;  /* from the baseline */
+};
 
-	/* Measure the rows */
+/* Enlarges the extents to fit the text */
+static void
+fit_text(cairo_t *cr, const struct popup *popup, const char *text, struct extents *extents)
+{
+	PangoLayout *layout = create_layout(cr, popup, text);
+	int width, height;
+	pango_layout_get_pixel_size(layout, &width, &height);
+	int ascent = PANGO_PIXELS_CEIL(pango_layout_get_baseline(layout));
+	int descent = height - ascent;
+	extents->width = width > extents->width ? width : extents->width;
+	extents->ascent = ascent > extents->ascent ? ascent : extents->ascent;
+	extents->descent = descent > extents->descent ? descent : extents->descent;
+	g_object_unref(layout);
+}
+
+static void
+draw_text(cairo_t *cr, const struct popup *popup, const char *text, int x, int baseline)
+{
+	PangoLayout *layout = create_layout(cr, popup, text);
+	cairo_move_to(cr, x, baseline);
+	pango_cairo_show_layout_line(cr, pango_layout_get_line_readonly(layout, 0));
+	g_object_unref(layout);
+}
+
+static void
+draw(struct popup *popup)
+{
+	int num_columns = (popup->num_cells + CANDIDATES_PER_COLUMN - 1) / CANDIDATES_PER_COLUMN;
+	int num_rows = num_columns > 1 ? CANDIDATES_PER_COLUMN : popup->num_cells;
+	/* The numbers and the footer are only for selecting a candidate */
+	bool selecting = popup->selected_cell >= 0;
+
+	/* Measure the texts. All rows have the same height. */
 	cairo_surface_t *dummy = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	cairo_t *cr = create_scaled_cairo(dummy, popup);
-	int row_width = 0, row_height = 0;
-	for (int i = 0; i < num_rows; i++) {
-		PangoLayout *layout = create_layout(cr, popup, rows[i].text);
-		int w, h;
-		pango_layout_get_pixel_size(layout, &w, &h);
-		row_width = w > row_width ? w : row_width;
-		row_height = h > row_height ? h : row_height;
-		g_object_unref(layout);
+	struct extents row = {0};
+	int number_width = 0, footer_width = 0;
+	if (selecting) {
+		fit_text(cr, popup, "0  ", &row);
+		number_width = row.width;
+		row.width = 0;
+		fit_text(cr, popup, popup->footer, &row);
+		footer_width = row.width;
+	}
+	/* Each column has padding on both sides, which is highlighted with the text */
+	int column_x[COLUMNS_MAX + 1] = {BORDER};
+	for (int i = 0; i < num_columns; i++) {
+		row.width = 0;
+		for (int j = i * CANDIDATES_PER_COLUMN;
+				j < popup->num_cells && j < (i + 1) * CANDIDATES_PER_COLUMN; j++) {
+			fit_text(cr, popup, popup->cells[j], &row);
+		}
+		column_x[i + 1] = column_x[i] + number_width + row.width + 2 * PADDING;
 	}
 	cairo_destroy(cr);
 	cairo_surface_destroy(dummy);
 
-	int width = row_width + 2 * (PADDING + BORDER);
-	int height = num_rows * row_height + 2 * (PADDING + BORDER);
+	/* The last column fills the space left by a wider footer */
+	int footer_end = BORDER + footer_width + 2 * PADDING;
+	if (column_x[num_columns] < footer_end) {
+		column_x[num_columns] = footer_end;
+	}
+	int row_height = row.ascent + row.descent;
+
+	int width = column_x[num_columns] + BORDER;
+	int height = (num_rows + selecting) * row_height + 2 * (PADDING + BORDER);
 	int buffer_width = scale_size(popup, width);
 	int buffer_height = scale_size(popup, height);
 	struct buffer *buffer = create_buffer(popup->shm, buffer_width, buffer_height);
@@ -115,26 +164,30 @@ draw_rows(struct popup *popup)
 	cairo_rectangle(cr, BORDER, BORDER, width - 2 * BORDER, height - 2 * BORDER);
 	cairo_fill(cr);
 
-	for (int i = 0; i < num_rows; i++) {
-		int y = BORDER + PADDING + i * row_height;
-		switch (rows[i].style) {
-		case ROW_NORMAL:
-			cairo_set_source_rgb(cr, 0, 0, 0);
-			break;
-		case ROW_SELECTED:
+	for (int i = 0; i < popup->num_cells; i++) {
+		int column = i / CANDIDATES_PER_COLUMN;
+		int x = column_x[column];
+		int y = BORDER + PADDING + i % CANDIDATES_PER_COLUMN * row_height;
+		if (i == popup->selected_cell) {
 			cairo_set_source_rgb(cr, 0.22, 0.45, 0.85);
-			cairo_rectangle(cr, BORDER, y, width - 2 * BORDER, row_height);
+			cairo_rectangle(cr, x, y, column_x[column + 1] - x, row_height);
 			cairo_fill(cr);
 			cairo_set_source_rgb(cr, 1, 1, 1);
-			break;
-		case ROW_DIM:
-			cairo_set_source_rgb(cr, 0.4, 0.4, 0.4);
-			break;
+		} else {
+			cairo_set_source_rgb(cr, 0, 0, 0);
 		}
-		cairo_move_to(cr, BORDER + PADDING, y);
-		PangoLayout *layout = create_layout(cr, popup, rows[i].text);
-		pango_cairo_show_layout(cr, layout);
-		g_object_unref(layout);
+		int text_x = x + PADDING;
+		/* Only those in the column of the selected one can be picked by numbers */
+		if (selecting && column == popup->selected_cell / CANDIDATES_PER_COLUMN) {
+			char number[] = {'1' + i % CANDIDATES_PER_COLUMN, '\0'};
+			draw_text(cr, popup, number, text_x, y + row.ascent);
+		}
+		draw_text(cr, popup, popup->cells[i], text_x + number_width, y + row.ascent);
+	}
+	if (selecting) {
+		cairo_set_source_rgb(cr, 0.4, 0.4, 0.4);
+		draw_text(cr, popup, popup->footer, BORDER + PADDING,
+			BORDER + PADDING + num_rows * row_height + row.ascent);
 	}
 	cairo_destroy(cr);
 	cairo_surface_flush(surface);
@@ -151,8 +204,8 @@ handle_preferred_scale(void *data, struct wp_fractional_scale_v1 *fractional_sca
 {
 	struct popup *popup = data;
 	popup->scale = scale;
-	if (popup->num_rows > 0) {
-		draw_rows(popup);
+	if (popup->num_cells > 0) {
+		draw(popup);
 	}
 }
 
@@ -180,57 +233,37 @@ popup_init(struct popup *popup, struct wl_compositor *compositor, struct wl_shm 
 void
 popup_hide(struct popup *popup)
 {
-	popup->num_rows = 0;
+	popup->num_cells = 0;
 	wl_surface_attach(popup->surface, NULL, 0, 0);
 	wl_surface_commit(popup->surface);
 }
 
 void
-popup_show_candidates(struct popup *popup, const struct segment *seg)
+popup_show_candidates(struct popup *popup, const struct segment *seg, bool multi_column)
 {
 	if (!seg) {
 		popup_hide(popup);
 		return;
 	}
 
-	bool selecting = seg->selected >= 0;
-	int first = seg->selected / CANDIDATES_PER_PAGE * CANDIDATES_PER_PAGE;
+	int max_cells = multi_column ? CELLS_MAX : CANDIDATES_PER_COLUMN;
+	int first = seg->selected / max_cells * max_cells;
 	int count = seg->num_candidates - first;
-	if (count > CANDIDATES_PER_PAGE) {
-		count = CANDIDATES_PER_PAGE;
+	popup->num_cells = count < max_cells ? count : max_cells;
+	popup->selected_cell = seg->selected - first;
+	for (int i = 0; i < popup->num_cells; i++) {
+		snprintf(popup->cells[i], TEXT_MAX, "%s", segment_candidate(seg, first + i));
 	}
-
-	/*
-	 * Rows of candidates with their numbers, followed by the position. Both are
-	 * omitted for suggestions until one of them is selected, as the numbers
-	 * cannot be typed before that.
-	 */
-	struct row *rows = popup->rows;
-	for (int i = 0; i < count; i++) {
-		const char *text = segment_candidate(seg, first + i);
-		if (selecting) {
-			snprintf(rows[i].text, sizeof(rows[i].text), "%d  %s", i + 1, text);
-		} else {
-			snprintf(rows[i].text, sizeof(rows[i].text), "%s", text);
-		}
-		rows[i].style = first + i == seg->selected ? ROW_SELECTED : ROW_NORMAL;
-	}
-	popup->num_rows = count;
-	if (selecting) {
-		struct row *position = &rows[popup->num_rows++];
-		snprintf(position->text, sizeof(position->text), "%d/%d",
-			seg->selected + 1, seg->num_candidates);
-		position->style = ROW_DIM;
-	}
-	draw_rows(popup);
+	snprintf(popup->footer, sizeof(popup->footer), "%d/%d",
+		seg->selected + 1, seg->num_candidates);
+	draw(popup);
 }
 
 void
 popup_show_mode(struct popup *popup, const char *label)
 {
-	struct row *row = &popup->rows[0];
-	snprintf(row->text, sizeof(row->text), "%s", label);
-	row->style = ROW_NORMAL;
-	popup->num_rows = 1;
-	draw_rows(popup);
+	snprintf(popup->cells[0], TEXT_MAX, "%s", label);
+	popup->num_cells = 1;
+	popup->selected_cell = -1;
+	draw(popup);
 }

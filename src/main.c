@@ -130,6 +130,13 @@ is_modifier(xkb_keysym_t sym)
 }
 
 static void
+show_candidates(struct wayjp *wayjp)
+{
+	popup_show_candidates(&wayjp->popup, engine_candidates(wayjp->engine),
+		wayjp->engine->view == VIEW_MULTI_COLUMN);
+}
+
+static void
 show_mode(struct wayjp *wayjp)
 {
 	popup_show_mode(&wayjp->popup, engine_mode_label(wayjp->engine));
@@ -170,7 +177,7 @@ process_key(struct wayjp *wayjp, uint32_t key)
 		tray_set_label(&wayjp->tray, mode);
 		show_mode(wayjp);
 	} else {
-		popup_show_candidates(&wayjp->popup, engine_candidates(engine));
+		show_candidates(wayjp);
 	}
 	return handled;
 }
@@ -205,7 +212,7 @@ handle_mode_timeout(struct wayjp *wayjp)
 	uint64_t expirations;
 	if (read(wayjp->mode_fd, &expirations, sizeof(expirations)) == sizeof(expirations)) {
 		/* Candidates may have replaced the mode */
-		popup_show_candidates(&wayjp->popup, engine_candidates(wayjp->engine));
+		show_candidates(wayjp);
 	}
 }
 

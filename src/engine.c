@@ -27,7 +27,7 @@ engine_reset(struct engine *e)
 	e->num_segs = 0;
 	e->num_suggestions = 0;
 	e->focus = 0;
-	e->show_candidates = false;
+	e->view = VIEW_HIDDEN;
 }
 
 /* Whether a byte of UTF-8 is the first one of a character, or the terminator */
@@ -153,7 +153,7 @@ convert_from(struct engine *e, int index, int num_fixed)
 		history_promote(e->picks, seg_reading, &e->segs[i]);
 	}
 	e->num_suggestions = 0;
-	e->show_candidates = false;
+	e->view = VIEW_HIDDEN;
 }
 
 /* Converts the composition into segments, or into one segment if whole */
@@ -181,7 +181,7 @@ reconvert(struct engine *e)
 	composer_set_reading(&e->composer, reading);
 	strcpy(e->original, e->selection);
 	start_conversion(e, false);
-	e->show_candidates = true;
+	e->view = VIEW_SINGLE_COLUMN;
 }
 
 static void
@@ -198,7 +198,7 @@ select_transliteration(struct engine *e, enum command type)
 			seg->selected = i;
 		}
 	}
-	e->show_candidates = false;
+	e->view = VIEW_HIDDEN;
 }
 
 /* Concatenates the selected candidates of all segments */
@@ -270,7 +270,7 @@ select_suggestion(struct engine *e)
 	e->segs[0].selected = 0;
 	e->num_segs = 1;
 	e->focus = 0;
-	e->show_candidates = true;
+	e->view = VIEW_SINGLE_COLUMN;
 }
 
 static void
@@ -347,7 +347,7 @@ commit_first_segment(struct engine *e)
 		e->segs[i].end -= len;
 	}
 	e->focus = 0;
-	e->show_candidates = false;
+	e->view = VIEW_HIDDEN;
 }
 
 static void
@@ -364,29 +364,39 @@ resize_segment(struct engine *e, int delta)
 	}
 }
 
+/* Selects a candidate of the focused segment and shows it, enlarging the view if needed */
 static void
-move_candidate(struct engine *e, int delta)
+show_candidate(struct engine *e, int index)
 {
-	struct segment *seg = &e->segs[e->focus];
-	seg->selected = (seg->selected + delta + seg->num_candidates) % seg->num_candidates;
-	e->show_candidates = true;
+	e->segs[e->focus].selected = index;
+	if (index >= CANDIDATES_PER_COLUMN) {
+		e->view = VIEW_MULTI_COLUMN;
+	} else if (e->view == VIEW_HIDDEN) {
+		e->view = VIEW_SINGLE_COLUMN;
+	}
 }
 
 static void
-move_page(struct engine *e, int delta)
+move_candidate(struct engine *e, int delta)
 {
-	struct segment *seg = &e->segs[e->focus];
-	int num_pages = (seg->num_candidates + CANDIDATES_PER_PAGE - 1) / CANDIDATES_PER_PAGE;
-	int page = (seg->selected / CANDIDATES_PER_PAGE + delta + num_pages) % num_pages;
-	seg->selected = page * CANDIDATES_PER_PAGE;
-	e->show_candidates = true;
+	const struct segment *seg = &e->segs[e->focus];
+	show_candidate(e, (seg->selected + delta + seg->num_candidates) % seg->num_candidates);
+}
+
+static void
+move_column(struct engine *e, int delta)
+{
+	const struct segment *seg = &e->segs[e->focus];
+	int num_columns = (seg->num_candidates + CANDIDATES_PER_COLUMN - 1) / CANDIDATES_PER_COLUMN;
+	int column = (seg->selected / CANDIDATES_PER_COLUMN + delta + num_columns) % num_columns;
+	show_candidate(e, column * CANDIDATES_PER_COLUMN);
 }
 
 static void
 move_focus(struct engine *e, int focus)
 {
 	e->focus = (focus + e->num_segs) % e->num_segs;
-	e->show_candidates = false;
+	e->view = VIEW_HIDDEN;
 }
 
 static void
@@ -486,7 +496,7 @@ run_command(struct engine *e, enum command command)
 		break;
 	case CMD_CANCEL_CONVERSION:
 		e->num_segs = 0;
-		e->show_candidates = false;
+		e->view = VIEW_HIDDEN;
 		/* Suggestions are only for the cursor at the end */
 		if (e->num_suggestions == 0) {
 			composer_move_cursor(&e->composer, COMPOSER_MAX);
@@ -518,11 +528,11 @@ run_command(struct engine *e, enum command command)
 		select_suggestion(e);
 		commit_all(e);
 		break;
-	case CMD_NEXT_PAGE:
-		move_page(e, 1);
+	case CMD_NEXT_COLUMN:
+		move_column(e, 1);
 		break;
-	case CMD_PREV_PAGE:
-		move_page(e, -1);
+	case CMD_PREV_COLUMN:
+		move_column(e, -1);
 		break;
 	case CMD_FOCUS_LEFT:
 		move_focus(e, e->focus - 1);
@@ -552,15 +562,15 @@ run_command(struct engine *e, enum command command)
 	}
 }
 
-/* Selects a candidate on the shown page by its number */
+/* Selects a candidate in the column of the selected one by its number */
 static void
 select_by_number(struct engine *e, int number)
 {
 	struct segment *seg = &e->segs[e->focus];
-	int index = seg->selected / CANDIDATES_PER_PAGE * CANDIDATES_PER_PAGE + number - 1;
+	int index = seg->selected / CANDIDATES_PER_COLUMN * CANDIDATES_PER_COLUMN + number - 1;
 	if (index < seg->num_candidates) {
 		seg->selected = index;
-		e->show_candidates = false;
+		e->view = VIEW_HIDDEN;
 	}
 }
 
@@ -586,7 +596,7 @@ handle_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
 		commit_all(e);
 		return false;
 	}
-	if (e->show_candidates && sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+	if (e->view != VIEW_HIDDEN && sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
 		select_by_number(e, sym - XKB_KEY_0);
 		return true;
 	}
@@ -644,7 +654,7 @@ engine_candidates(const struct engine *e)
 	if (e->num_segs == 0) {
 		return e->num_suggestions > 0 ? &e->segs[0] : NULL;
 	}
-	return e->show_candidates ? &e->segs[e->focus] : NULL;
+	return e->view != VIEW_HIDDEN ? &e->segs[e->focus] : NULL;
 }
 
 const char *

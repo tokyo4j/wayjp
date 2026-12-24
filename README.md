@@ -75,11 +75,15 @@ the tray icon. The main keys are:
 | Escape | Cancel | Back to typing |
 | Tab, Down | Select a suggestion | Next candidate |
 | Shift+Enter | Commit the first suggestion | |
-| 1-9 | | Pick from the shown candidates |
+| Page Down, Page Up | | Next or previous column of candidates |
+| 1-9 | | Pick from the numbered candidates |
 | Left, Right | Move the cursor | Move to another segment |
 | Shift+Left, Shift+Right | Move the cursor | Resize the segment |
 | F6, F7, F8 | To hiragana, katakana, halfwidth katakana | Same |
 | F9, F10 | To fullwidth, halfwidth alphanumeric | Same |
+
+The popup shows a single column of candidates at first, and is enlarged to multiple
+columns when the selection goes beyond it.
 
 When nothing is typed:
 
@@ -141,7 +145,7 @@ Commands are available only in some of the states:
 | `composition`, `suggestion` | `backspace`, `delete`, `move-left`, `move-right`, `move-beginning`, `move-end`, `convert`, `convert-or-space` |
 | `suggestion` | `select-suggestion`, `commit-first-suggestion` |
 | `composition`, `suggestion`, `conversion` | `commit`, `cancel`, `to-hiragana`, `to-katakana`, `to-halfwidth`, `to-full-alphanumeric`, `to-half-alphanumeric` |
-| `conversion` | `convert-next`, `convert-prev`, `next-page`, `prev-page`, `focus-left`, `focus-right`, `focus-first`, `focus-last`, `shrink-segment`, `expand-segment`, `commit-first-segment`, `cancel-conversion` |
+| `conversion` | `convert-next`, `convert-prev`, `next-column`, `prev-column`, `focus-left`, `focus-right`, `focus-first`, `focus-last`, `shrink-segment`, `expand-segment`, `commit-first-segment`, `cancel-conversion` |
 
 ## Development
 

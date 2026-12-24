@@ -11,9 +11,18 @@
 #include "keymap.h"
 #include "suggestion.h"
 
-#define CANDIDATES_PER_PAGE 9
+/* Those in the column of the selected one are picked by 1-9 */
+#define CANDIDATES_PER_COLUMN 9
 /* Length of the text before the cursor used as context, in characters */
 #define CONTEXT_MAX 16
+
+/* How the candidates of the focused segment are shown */
+enum candidate_view {
+	VIEW_HIDDEN,
+	VIEW_SINGLE_COLUMN,
+	/* Once a candidate beyond the first column is selected, until hidden */
+	VIEW_MULTI_COLUMN,
+};
 
 /* Input method state machine independent of Wayland */
 struct engine {
@@ -37,7 +46,7 @@ struct engine {
 	struct segment segs[READING_MAX];
 	int num_segs;
 	int focus;
-	bool show_candidates;
+	enum candidate_view view;
 	/*
 	 * Words suggested for the composition. If any, they are also the
 	 * candidates of segs[0], which is converted once one of them is selected.
