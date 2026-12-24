@@ -46,6 +46,8 @@ bool composer_is_empty(const struct composer *c);
 /* Changes the mode for characters typed from now on, ending temporary Latin input */
 void composer_set_mode(struct composer *c, enum input_mode mode);
 void composer_input(struct composer *c, char ch);
+/* Inserts a space of the given width in any mode */
+void composer_insert_space(struct composer *c, bool fullwidth);
 /* Replaces the composition with a reading that is not typed, displayed as is in any mode */
 void composer_set_reading(struct composer *c, const char *reading);
 /* Resolves the pending romaji, e.g. "n" into "ん" */

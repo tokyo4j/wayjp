@@ -211,6 +211,16 @@ composer_input(struct composer *c, char ch)
 }
 
 void
+composer_insert_space(struct composer *c, bool fullwidth)
+{
+	composer_flush(c);
+	struct chunk chunk = {.raw = " "};
+	strcpy(chunk.kana, fullwidth ? "　" : " ");
+	strcpy(chunk.text, chunk.kana);
+	insert_chunk(c, chunk);
+}
+
+void
 composer_set_reading(struct composer *c, const char *reading)
 {
 	composer_clear(c);

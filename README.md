@@ -73,13 +73,16 @@ the tray icon. The main keys are:
 | Space | Convert | Next candidate |
 | Enter | Commit | Commit |
 | Escape | Cancel | Back to typing |
-| Tab, Down | Select a suggestion | Next candidate |
+| Tab | Select a suggestion, or convert if none | Next candidate |
+| Down | Select a suggestion | Next candidate |
+| Ctrl+Space, Ctrl+Shift+Space | Insert a halfwidth, fullwidth space | Commit and insert it |
 | Shift+Enter | Commit the first suggestion | |
 | Page Down, Page Up | | Next or previous column of candidates |
 | 1-9 | | Pick from the numbered candidates |
 | Left, Right | Move the cursor | Move to another segment, or another column if multiple ones are shown |
 | Ctrl+Left, Ctrl+Right | Move to the beginning or end | Move to another segment |
 | Shift+Left, Shift+Right | Move the cursor | Resize the segment |
+| Muhenkan | To katakana | Cycle through hiragana, katakana and halfwidth katakana |
 | F6, F7, F8 | To hiragana, katakana, halfwidth katakana | Same |
 | F9, F10 | To fullwidth, halfwidth alphanumeric | Same |
 
@@ -90,9 +93,11 @@ When nothing is typed:
 
 | Key | Action |
 | --- | --- |
-| Shift+Space | Insert a halfwidth space |
+| Space | Insert a space as wide as the characters of the mode |
+| Shift+Space | Insert a space of the other width |
+| Ctrl+Shift+Space | Insert a fullwidth space |
 | Henkan | Reconvert the selected text |
-| Muhenkan | Cycle through hiragana, katakana and halfwidth katakana |
+| Muhenkan | Cycle through the hiragana, katakana and halfwidth katakana modes |
 | Eisu (Caps Lock), Shift+Muhenkan | Toggle the alphanumeric mode |
 
 See `default_bindings` in [src/keymap.c](src/keymap.c) for all of them, and
@@ -143,10 +148,11 @@ Commands are available only in some of the states:
 | States | Commands |
 | --- | --- |
 | All | `none`, `ime-on`, `ime-off`, `mode-hiragana`, `mode-katakana`, `switch-kana-mode`, `toggle-alphanumeric` |
-| `precomposition` | `insert-space`, `insert-half-space`, `reconvert` |
+| All but `off` | `insert-space`, `insert-alternate-space`, `insert-full-space`, `insert-half-space` |
+| `precomposition` | `reconvert` |
 | `composition`, `suggestion` | `backspace`, `delete`, `move-left`, `move-right`, `move-beginning`, `move-end`, `convert`, `convert-or-space` |
 | `suggestion` | `select-suggestion`, `commit-first-suggestion` |
-| `composition`, `suggestion`, `conversion`, `multi-column` | `commit`, `cancel`, `to-hiragana`, `to-katakana`, `to-halfwidth`, `to-full-alphanumeric`, `to-half-alphanumeric` |
+| `composition`, `suggestion`, `conversion`, `multi-column` | `commit`, `cancel`, `switch-kana-type`, `to-hiragana`, `to-katakana`, `to-halfwidth`, `to-full-alphanumeric`, `to-half-alphanumeric` |
 | `conversion`, `multi-column` | `convert-next`, `convert-prev`, `next-column`, `prev-column`, `focus-left`, `focus-right`, `focus-first`, `focus-last`, `shrink-segment`, `expand-segment`, `commit-first-segment`, `cancel-conversion` |
 
 ## Development

@@ -200,6 +200,27 @@ select_transliteration(struct engine *e, enum command type)
 	e->view = VIEW_HIDDEN;
 }
 
+/* Cycles the focused segment through the kana types, or starts with katakana if typing */
+static void
+switch_kana_type(struct engine *e)
+{
+	enum command type = CMD_TO_KATAKANA;
+	if (e->num_segs > 0 && e->num_suggestions == 0) {
+		const struct segment *seg = &e->segs[e->focus];
+		const char *current = segment_candidate(seg, seg->selected);
+		char hiragana[TEXT_MAX], katakana[TEXT_MAX];
+		transliterate(e, seg, CMD_TO_HIRAGANA, hiragana, sizeof(hiragana));
+		transliterate(e, seg, CMD_TO_KATAKANA, katakana, sizeof(katakana));
+		/* Katakana first, since both are the same for e.g. "ー" */
+		if (!strcmp(current, katakana)) {
+			type = CMD_TO_HALFWIDTH;
+		} else if (strcmp(current, hiragana)) {
+			type = CMD_TO_HIRAGANA;
+		}
+	}
+	select_transliteration(e, type);
+}
+
 /* Concatenates the selected candidates of all segments */
 static void
 converted_text(const struct engine *e, char *dst, size_t size)
@@ -420,13 +441,42 @@ switch_kana_mode(struct engine *e)
 	set_mode(e, next[e->composer.mode]);
 }
 
-/* Inserts a space as wide as the characters of the mode */
-static void
-insert_space(struct engine *e)
+/* Whether the characters of the mode are fullwidth */
+static bool
+is_fullwidth_mode(enum input_mode mode)
 {
-	enum input_mode mode = e->composer.mode;
-	bool fullwidth = mode == MODE_HIRAGANA || mode == MODE_KATAKANA;
-	str_append(e->commit, sizeof(e->commit), fullwidth ? "　" : " ");
+	return mode == MODE_HIRAGANA || mode == MODE_KATAKANA;
+}
+
+/* Inserts a space into the composition, or commits it if not typing */
+static void
+insert_space(struct engine *e, bool fullwidth)
+{
+	if (e->num_segs > 0) {
+		commit_all(e);
+	}
+	if (composer_is_empty(&e->composer)) {
+		str_append(e->commit, sizeof(e->commit), fullwidth ? "　" : " ");
+	} else {
+		composer_insert_space(&e->composer, fullwidth);
+	}
+}
+
+/* In the alphanumeric mode, inserts a space first, and replaces it with a conversion next */
+static void
+convert_or_space(struct engine *e)
+{
+	struct composer *c = &e->composer;
+	if (c->mode == MODE_ALPHANUMERIC) {
+		bool after_space = c->len > 1 && c->cursor == c->len
+			&& !strcmp(c->chunks[c->len - 1].kana, " ");
+		if (!after_space) {
+			composer_insert_space(c, false);
+			return;
+		}
+		composer_backspace(c);
+	}
+	start_conversion(e, false);
 }
 
 static void
@@ -457,10 +507,16 @@ run_command(struct engine *e, enum command command)
 			? MODE_HIRAGANA : MODE_ALPHANUMERIC);
 		break;
 	case CMD_INSERT_SPACE:
-		insert_space(e);
+		insert_space(e, is_fullwidth_mode(e->composer.mode));
+		break;
+	case CMD_INSERT_ALTERNATE_SPACE:
+		insert_space(e, !is_fullwidth_mode(e->composer.mode));
+		break;
+	case CMD_INSERT_FULL_SPACE:
+		insert_space(e, true);
 		break;
 	case CMD_INSERT_HALF_SPACE:
-		str_append(e->commit, sizeof(e->commit), " ");
+		insert_space(e, false);
 		break;
 	case CMD_BACKSPACE:
 		composer_backspace(&e->composer);
@@ -502,11 +558,7 @@ run_command(struct engine *e, enum command command)
 		start_conversion(e, false);
 		break;
 	case CMD_CONVERT_OR_SPACE:
-		if (e->composer.mode == MODE_ALPHANUMERIC) {
-			composer_input(&e->composer, ' ');
-		} else {
-			start_conversion(e, false);
-		}
+		convert_or_space(e);
 		break;
 	case CMD_RECONVERT:
 		reconvert(e);
@@ -547,6 +599,9 @@ run_command(struct engine *e, enum command command)
 		break;
 	case CMD_EXPAND_SEGMENT:
 		resize_segment(e, 1);
+		break;
+	case CMD_SWITCH_KANA_TYPE:
+		switch_kana_type(e);
 		break;
 	case CMD_TO_HIRAGANA:
 	case CMD_TO_KATAKANA:
