@@ -7,10 +7,9 @@
 
 #define SUGGESTIONS_MAX 5
 
-/* Strings are owned by the dictionary, the history or the caller of suggest() */
 struct suggestion {
-	const char *reading;
-	const char *surface;
+	char reading[TEXT_MAX];
+	char surface[TEXT_MAX];
 	int cost;  /* unused for those in the history */
 };
 

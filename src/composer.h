@@ -5,6 +5,8 @@
 #include <stddef.h>
 
 #define COMPOSER_MAX 64  /* in characters */
+/* Size of buffers for text typed or converted */
+#define TEXT_MAX 4096
 
 /* A character of the composition and the keys typed to produce it */
 struct chunk {

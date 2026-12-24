@@ -10,7 +10,6 @@
 #include "history.h"
 #include "suggestion.h"
 
-#define TEXT_MAX 4096
 #define CANDIDATES_PER_PAGE 9
 
 enum engine_modifier {
@@ -40,9 +39,6 @@ struct engine {
 	 */
 	struct suggestion suggestions[SUGGESTIONS_MAX];
 	int num_suggestions;
-	/* The composition converted on every key to be one of the suggestions */
-	char live_reading[TEXT_MAX];
-	char live_surface[TEXT_MAX];
 	/* Text to commit, consumed by the caller */
 	char commit[TEXT_MAX];
 };

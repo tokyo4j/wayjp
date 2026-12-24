@@ -22,14 +22,21 @@
 #define PROMOTED_SYMBOLS 6
 #define PROMOTED_EMOJI 3
 
+enum node_type {
+	NODE_WORD,
+	NODE_NUMBER,   /* number read in kana, whose surface is generated */
+	NODE_DIGITS,   /* these are left as they are read */
+	NODE_UNKNOWN,
+};
+
 struct node {
+	enum node_type type;
 	int begin, end;  /* character offsets */
 	uint16_t lid, rid;
 	int cost;
-	bool unknown;
-	/* Surface, or NULL for a number read in kana, whose surface is generated */
-	const char *surface;
-	int surface_len;
+	/* Only for NODE_WORD */
+	const struct dict_table *table;
+	uint32_t surface;
 	/* Viterbi state */
 	int total;          /* cost of the best path from BOS to this node */
 	int prev;           /* best previous node, or -1 for BOS */
@@ -37,7 +44,8 @@ struct node {
 };
 
 struct candidate {
-	const char *surface;
+	const struct dict_table *table;
+	uint32_t surface;
 	const char *suffix;
 	int content_end;  /* where the reading of surface ends */
 	int cost;
@@ -79,9 +87,11 @@ is_kana(uint32_t cp)
 }
 
 static bool
-is_single_kanji_or_kana(const char *s)
+is_single_kanji_or_kana(const struct candidate *cand)
 {
-	const char *p = s;
+	char surface[DICT_STRING_SIZE];
+	dict_surface(cand->table, cand->surface, surface);
+	const char *s = surface, *p = surface;
 	if (is_kanji(utf8_next(&p)) && *p == '\0') {
 		return true;
 	}
@@ -130,19 +140,19 @@ viterbi(const struct dict *dict, const char *reading, const int *offsets,
 		for (int e = b + 1; e <= end; e++) {
 			for (int t = 0; t < DICT_NUM_WORD_TABLES; t++) {
 				const struct dict_table *table = &dict->tables[t];
-				const struct dict_reading *r = dict_find(table,
+				struct range r = dict_find(table,
 					reading + offsets[b], offsets[e] - offsets[b]);
-				for (uint32_t i = 0; r && i < r->count; i++) {
-					const struct dict_entry *entry = &table->entries[r->first + i];
-					const char *surface = table->strings + entry->surface;
+				for (uint32_t i = r.begin; i < r.end; i++) {
+					struct dict_entry entry = dict_entry(table, i);
 					add_node(&nodes, &num_nodes, &cap, (struct node){
+						.type = NODE_WORD,
 						.begin = b,
 						.end = e,
-						.lid = entry->lid,
-						.rid = entry->rid,
-						.cost = entry->cost,
-						.surface = surface,
-						.surface_len = strlen(surface),
+						.lid = entry.lid,
+						.rid = entry.rid,
+						.cost = entry.cost,
+						.table = table,
+						.surface = entry.surface,
 					});
 				}
 			}
@@ -150,26 +160,25 @@ viterbi(const struct dict *dict, const char *reading, const int *offsets,
 			if (number_parse(&number, reading + offsets[b], offsets[e] - offsets[b])
 					&& number.is_long) {
 				add_node(&nodes, &num_nodes, &cap, (struct node){
+					.type = NODE_NUMBER,
 					.begin = b,
 					.end = e,
-					.lid = dict->kanji_number_id,
-					.rid = dict->kanji_number_id,
+					.lid = dict->header.kanji_number_id,
+					.rid = dict->header.kanji_number_id,
 					.cost = NUMBER_COST,
 				});
 			}
 		}
 		/* Ensures the end is reachable */
 		int run = num_digits + num_latin > 0 ? num_digits + num_latin : 1;
-		uint16_t id = num_digits > 0 ? dict->arabic_number_id : dict->unknown_id;
+		uint16_t id = num_digits > 0 ? dict->header.arabic_number_id : dict->header.unknown_id;
 		add_node(&nodes, &num_nodes, &cap, (struct node){
+			.type = num_digits > 0 ? NODE_DIGITS : NODE_UNKNOWN,
 			.begin = b,
 			.end = b + run,
 			.lid = id,
 			.rid = id,
 			.cost = num_digits > 0 ? NUMBER_COST : UNKNOWN_COST,
-			.unknown = num_digits == 0,
-			.surface = reading + offsets[b],
-			.surface_len = offsets[b + run] - offsets[b],
 		});
 
 		for (int i = first; i < num_nodes; i++) {
@@ -220,7 +229,7 @@ static bool
 is_segment_boundary(const struct dict *dict, const struct node *left, const struct node *right)
 {
 	/* Keep a run of unknown characters together */
-	if (left->unknown && right->unknown) {
+	if (left->type == NODE_UNKNOWN && right->type == NODE_UNKNOWN) {
 		return false;
 	}
 	return dict_is_boundary(dict, left->rid, right->lid);
@@ -282,21 +291,22 @@ add_scored(struct candidate **cands, int *num, const struct dict *dict,
 {
 	for (int t = 0; t < DICT_NUM_WORD_TABLES; t++) {
 		const struct dict_table *table = &dict->tables[t];
-		const struct dict_reading *r = dict_find(table, reading + offsets[begin],
+		struct range r = dict_find(table, reading + offsets[begin],
 			offsets[end] - offsets[begin]);
-		if (!r) {
+		if (r.begin == r.end) {
 			continue;
 		}
-		*cands = realloc(*cands, (*num + r->count) * sizeof(**cands));
-		for (uint32_t i = 0; i < r->count; i++) {
-			const struct dict_entry *entry = &table->entries[r->first + i];
+		*cands = realloc(*cands, (*num + r.end - r.begin) * sizeof(**cands));
+		for (uint32_t i = r.begin; i < r.end; i++) {
+			struct dict_entry entry = dict_entry(table, i);
 			(*cands)[(*num)++] = (struct candidate){
-				.surface = table->strings + entry->surface,
+				.table = table,
+				.surface = entry.surface,
 				.suffix = suffix,
 				.content_end = end,
-				.cost = entry->cost
-					+ dict_connection_cost(dict, prev_rid, entry->lid)
-					+ dict_connection_cost(dict, entry->rid, next_lid),
+				.cost = entry.cost
+					+ dict_connection_cost(dict, prev_rid, entry.lid)
+					+ dict_connection_cost(dict, entry.rid, next_lid),
 			};
 		}
 	}
@@ -313,17 +323,30 @@ static void
 append_surface(char *dst, size_t size, const struct node *node,
 		const char *reading, const int *offsets)
 {
-	if (node->surface) {
-		size_t len = strlen(dst);
-		assert(len + node->surface_len < size);
-		memcpy(dst + len, node->surface, node->surface_len);
-		dst[len + node->surface_len] = '\0';
-	} else {
+	const char *node_reading = reading + offsets[node->begin];
+	size_t node_reading_len = offsets[node->end] - offsets[node->begin];
+	switch (node->type) {
+	case NODE_WORD: {
+		char surface[DICT_STRING_SIZE];
+		dict_surface(node->table, node->surface, surface);
+		str_append(dst, size, surface);
+		break;
+	}
+	case NODE_NUMBER: {
 		struct number number;
-		bool ok = number_parse(&number, reading + offsets[node->begin],
-			offsets[node->end] - offsets[node->begin]);
+		bool ok = number_parse(&number, node_reading, node_reading_len);
 		assert(ok);
 		str_append(dst, size, number.kanji);
+		break;
+	}
+	case NODE_DIGITS:
+	case NODE_UNKNOWN: {
+		size_t len = strlen(dst);
+		assert(len + node_reading_len < size);
+		memcpy(dst + len, node_reading, node_reading_len);
+		dst[len + node_reading_len] = '\0';
+		break;
+	}
 	}
 }
 
@@ -357,8 +380,8 @@ static void
 add_scored_candidate(struct segment *seg, const char *reading, const int *offsets,
 		const struct candidate *cand)
 {
-	char text[1024] = "";
-	str_append(text, sizeof(text), cand->surface);
+	char text[1024];
+	dict_surface(cand->table, cand->surface, text);
 	str_append(text, sizeof(text), cand->suffix);
 	add_word_candidate(seg, reading, offsets, cand->content_end, text);
 }
@@ -371,8 +394,8 @@ is_full(const struct segment *seg)
 		|| seg->pool_used >= CANDIDATE_POOL_SIZE - CANDIDATE_POOL_RESERVED;
 }
 
-/* Finds the symbols etc. for a NUL-terminated reading, or returns NULL. */
-static const struct dict_reading *
+/* Finds the symbols etc. for a NUL-terminated reading. */
+static struct range
 find_symbols(const struct dict_table *table, const char *reading)
 {
 	char key[READING_MAX * 4 + 1];
@@ -384,10 +407,12 @@ find_symbols(const struct dict_table *table, const char *reading)
 static void
 add_symbols(struct segment *seg, const struct dict_table *table, const char *reading, int max)
 {
-	const struct dict_reading *r = find_symbols(table, reading);
+	struct range r = find_symbols(table, reading);
 	int limit = seg->num_candidates + max;
-	for (uint32_t i = 0; r && i < r->count && seg->num_candidates < limit && !is_full(seg); i++) {
-		segment_add_candidate(seg, table->strings + table->entries[r->first + i].surface);
+	for (uint32_t i = r.begin; i < r.end && seg->num_candidates < limit && !is_full(seg); i++) {
+		char surface[DICT_STRING_SIZE];
+		dict_surface(table, dict_entry(table, i).surface, surface);
+		segment_add_candidate(seg, surface);
 	}
 }
 
@@ -442,12 +467,13 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 	 * Like mozc, offer symbols after the single kanji and kana that follow, as
 	 * symbols include rare kanji such as "齒" for "は", but not after emoji.
 	 */
-	int max_position = find_symbols(emoji, seg_reading) ? EMOJI_POSITION : CANDIDATES_MAX;
+	struct range found_emoji = find_symbols(emoji, seg_reading);
+	int max_position = found_emoji.begin < found_emoji.end ? EMOJI_POSITION : CANDIDATES_MAX;
 	int next = 0;
 	for (; next < num_cands && !is_full(seg); next++) {
 		if (seg->num_candidates >= max_position
 				|| (seg->num_candidates >= SYMBOL_POSITION
-					&& !is_single_kanji_or_kana(cands[next].surface))) {
+					&& !is_single_kanji_or_kana(&cands[next]))) {
 			break;
 		}
 		add_scored_candidate(seg, reading, offsets, &cands[next]);
@@ -476,7 +502,8 @@ convert(const struct dict *dict, const char *reading, int begin, uint16_t prev_r
 	offsets[len] = strlen(reading);
 
 	/* Keep a reading of symbols together, e.g. "ー＞" for "→" */
-	if (num_fixed == 0 && find_symbols(&dict->tables[DICT_SYMBOL], reading + offsets[begin])) {
+	struct range symbols = find_symbols(&dict->tables[DICT_SYMBOL], reading + offsets[begin]);
+	if (num_fixed == 0 && symbols.begin < symbols.end) {
 		segs[0].begin = begin;
 		segs[0].end = len;
 		num_fixed = 1;

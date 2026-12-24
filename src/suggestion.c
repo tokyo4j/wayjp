@@ -23,67 +23,97 @@ utf8_len(const char *s)
 	return len;
 }
 
+/* A word in the dictionary that the composition may become, or the conversion */
+struct candidate {
+	const struct dict_table *table;  /* NULL for the conversion */
+	uint32_t reading, surface;  /* nodes in the table */
+	int cost;
+};
+
+struct candidate_list {
+	struct candidate *candidates;
+	int num, cap;
+};
+
 static int
 compare_costs(const void *a, const void *b)
 {
-	const struct suggestion *x = a, *y = b;
+	const struct candidate *x = a, *y = b;
 	return x->cost - y->cost;
 }
 
 /* Adds a suggestion unless it is a duplicate or there is no room. */
 static void
-add_suggestion(struct suggestion *suggestions, int *num, struct suggestion suggestion)
+add_suggestion(struct suggestion *suggestions, int *num, const char *reading, const char *surface)
 {
 	if (*num == SUGGESTIONS_MAX) {
 		return;
 	}
 	for (int i = 0; i < *num; i++) {
-		if (!strcmp(suggestions[i].surface, suggestion.surface)) {
+		if (!strcmp(suggestions[i].surface, surface)) {
 			return;
 		}
 	}
-	suggestions[(*num)++] = suggestion;
+	struct suggestion *suggestion = &suggestions[(*num)++];
+	suggestion->reading[0] = '\0';
+	suggestion->surface[0] = '\0';
+	str_append(suggestion->reading, sizeof(suggestion->reading), reading);
+	str_append(suggestion->surface, sizeof(suggestion->surface), surface);
 }
 
 static void
-append_word(struct suggestion **words, int *num, int *cap, struct suggestion word)
+add_candidate(struct candidate_list *list, struct candidate candidate)
 {
-	if (*num == *cap) {
-		*cap = *cap ? *cap * 2 : 256;
-		*words = realloc(*words, *cap * sizeof(**words));
+	if (list->num == list->cap) {
+		list->cap = list->cap ? list->cap * 2 : 256;
+		list->candidates = realloc(list->candidates, list->cap * sizeof(*list->candidates));
 	}
-	(*words)[(*num)++] = word;
+	list->candidates[list->num++] = candidate;
 }
 
-/* Collects the words in the table that the composition may become, except for what is typed. */
+/* Adds the words with the reading of a node if the composition may become it, except for typed. */
 static void
-collect_words(struct suggestion **words, int *num, int *cap, const struct dict *dict,
-		const struct dict_table *table, const struct composer *composer, const char *typed)
+add_words(struct candidate_list *list, const struct dict *dict, const struct dict_table *table,
+		const struct composer *composer, const char *typed, uint32_t reading_node)
 {
-	size_t typed_size = strlen(typed);
-	const struct dict_reading *end = table->readings + table->num_readings;
-	for (const struct dict_reading *r = dict_lower_bound(table, typed, typed_size);
-			r < end && !strncmp(table->strings + r->key, typed, typed_size); r++) {
-		const char *reading = table->strings + r->key;
-		if (!composer_may_become(composer, reading)) {
+	struct range tokens = bit_vector_group(&table->token_groups, reading_node);
+	if (tokens.begin == tokens.end) {
+		return;
+	}
+	char reading[DICT_STRING_SIZE];
+	trie_string(&table->readings, reading_node, reading, sizeof(reading));
+	if (!composer_may_become(composer, reading)) {
+		return;
+	}
+	uint32_t typed_surface = trie_find(&table->surfaces, typed, strlen(typed));
+	/* Like mozc, favor words that save more typing */
+	int bonus = COST_FACTOR * log(1 + utf8_len(reading + strlen(typed)));
+	for (uint32_t i = tokens.begin; i < tokens.end; i++) {
+		struct dict_entry entry = dict_entry(table, i);
+		if (entry.surface == typed_surface) {
 			continue;
 		}
-		/* Like mozc, favor words that save more typing */
-		int bonus = COST_FACTOR * log(1 + utf8_len(reading + typed_size));
-		for (uint32_t i = 0; i < r->count; i++) {
-			const struct dict_entry *entry = &table->entries[r->first + i];
-			const char *surface = table->strings + entry->surface;
-			if (!strcmp(surface, typed)) {
-				continue;
-			}
-			append_word(words, num, cap, (struct suggestion){
-				.reading = reading,
-				.surface = surface,
-				.cost = entry->cost - bonus
-					+ dict_connection_cost(dict, BOS_EOS_ID, entry->lid)
-					+ dict_connection_cost(dict, entry->rid, BOS_EOS_ID),
-			});
-		}
+		add_candidate(list, (struct candidate){
+			.table = table,
+			.reading = reading_node,
+			.surface = entry.surface,
+			.cost = entry.cost - bonus
+				+ dict_connection_cost(dict, BOS_EOS_ID, entry.lid)
+				+ dict_connection_cost(dict, entry.rid, BOS_EOS_ID),
+		});
+	}
+}
+
+/* Same, but for all readings starting with that of the node */
+static void
+add_words_by_prefix(struct candidate_list *list, const struct dict *dict,
+		const struct dict_table *table, const struct composer *composer,
+		const char *typed, uint32_t reading_node)
+{
+	add_words(list, dict, table, composer, typed, reading_node);
+	struct range children = trie_children(&table->readings, reading_node);
+	for (uint32_t child = children.begin; child < children.end; child++) {
+		add_words_by_prefix(list, dict, table, composer, typed, child);
 	}
 }
 
@@ -99,29 +129,37 @@ suggest(const struct dict *dict, const struct history *history,
 	for (int i = history->num_entries - 1; i >= 0 && num < SUGGESTIONS_MAX; i--) {
 		const struct history_entry *entry = &history->entries[i];
 		if (composer_may_become(composer, entry->reading) && strcmp(entry->surface, typed)) {
-			add_suggestion(suggestions, &num, (struct suggestion){
-				.reading = entry->reading,
-				.surface = entry->surface,
-			});
+			add_suggestion(suggestions, &num, entry->reading, entry->surface);
 		}
 	}
 
-	struct suggestion *words = NULL;
-	int num_words = 0, cap = 0;
+	struct candidate_list list = {0};
 	if (conversion) {
-		append_word(&words, &num_words, &cap, *conversion);
+		add_candidate(&list, (struct candidate){.cost = conversion->cost});
 	}
 	if (composer->len + (composer->pending[0] != '\0') >= DICT_MIN_LEN) {
 		for (int t = 0; t < DICT_NUM_WORD_TABLES; t++) {
-			collect_words(&words, &num_words, &cap, dict, &dict->tables[t], composer, typed);
+			const struct dict_table *table = &dict->tables[t];
+			uint32_t node = trie_find(&table->readings, typed, strlen(typed));
+			if (node != TRIE_ROOT) {
+				add_words_by_prefix(&list, dict, table, composer, typed, node);
+			}
 		}
 	}
-	if (num_words > 0) {
-		qsort(words, num_words, sizeof(*words), compare_costs);
+	if (list.num > 0) {
+		qsort(list.candidates, list.num, sizeof(*list.candidates), compare_costs);
 	}
-	for (int i = 0; i < num_words && num < SUGGESTIONS_MAX; i++) {
-		add_suggestion(suggestions, &num, words[i]);
+	for (int i = 0; i < list.num && num < SUGGESTIONS_MAX; i++) {
+		const struct candidate *cand = &list.candidates[i];
+		if (!cand->table) {
+			add_suggestion(suggestions, &num, conversion->reading, conversion->surface);
+			continue;
+		}
+		char reading[DICT_STRING_SIZE], surface[DICT_STRING_SIZE];
+		trie_string(&cand->table->readings, cand->reading, reading, sizeof(reading));
+		dict_surface(cand->table, cand->surface, surface);
+		add_suggestion(suggestions, &num, reading, surface);
 	}
-	free(words);
+	free(list.candidates);
 	return num;
 }

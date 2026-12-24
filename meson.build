@@ -57,7 +57,12 @@ foreach xml : [
 endforeach
 
 # Dictionary compiled from mozc's data, fetched by tools/fetch-mozc-data.sh
-mkdict = executable('mkdict', 'tools/mkdict.c', 'src/kana.c',
+mkdict = executable('mkdict',
+  'tools/mkdict.c',
+  'src/bit_vector.c',
+  'src/dict_builder.c',
+  'src/kana.c',
+  'src/trie.c',
   include_directories : include_directories('src'))
 dict_inputs = [
   'data/mozc/id.def',
@@ -82,15 +87,18 @@ dict_data = custom_target('dict_data',
   command : [cc.cmd_array(), '-c', '-I@OUTDIR@', '@INPUT@', '-o', '@OUTPUT@'])
 
 engine_src = [dict_data, files(
+  'src/bit_vector.c',
   'src/composer.c',
   'src/converter.c',
   'src/dict.c',
+  'src/dict_builder.c',
   'src/engine.c',
   'src/history.c',
   'src/kana.c',
   'src/number.c',
   'src/romaji_table.c',
   'src/suggestion.c',
+  'src/trie.c',
   'src/user_dict.c',
 )]
 

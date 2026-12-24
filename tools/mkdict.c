@@ -9,30 +9,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "dict.h"
+#include "dict_builder.h"
 #include "kana.h"
 
 #define UNKNOWN_POS "名詞,一般,*,*,*,*,*"
 #define ARABIC_NUMBER_POS "名詞,数,アラビア数字,*,*,*,*"
 #define KANJI_NUMBER_POS "名詞,数,漢数字,*,*,*,*"
 
-struct word {
-	const char *reading;
-	const char *surface;
-	uint16_t lid, rid;
-	int16_t cost;
-	uint32_t index;  /* in the order of input */
-};
-
 /* Words of a table */
 struct word_list {
-	struct word *words;
+	struct dict_word *words;
 	uint32_t len, cap;
-};
-
-struct string_pool {
-	char *data;
-	uint32_t size, cap;
 };
 
 static char *
@@ -157,9 +144,9 @@ match_pos(bool *matched, const char *pattern, char **pos_names, uint32_t num_ids
 /*
  * Reads segmenter.def, whose lines are "<left pos> <right pos> <bool>".
  * The first rule matching (rid, lid) decides whether a bunsetsu boundary
- * lies between them.
+ * lies between them. Returns the matrix indexed by [rid][lid].
  */
-static uint8_t *
+static bool *
 read_segmenter(const char *path, char **pos_names, uint32_t num_ids)
 {
 	char *text = read_file(path);
@@ -180,7 +167,7 @@ read_segmenter(const char *path, char **pos_names, uint32_t num_ids)
 		num_rules++;
 	}
 
-	uint8_t *bitmap = calloc((num_ids * num_ids + 7) / 8, 1);
+	bool *matrix = malloc(num_ids * num_ids * sizeof(*matrix));
 	for (uint32_t rid = 0; rid < num_ids; rid++) {
 		for (uint32_t lid = 0; lid < num_ids; lid++) {
 			/* BOS/EOS and pairs no rule matches are boundaries */
@@ -191,23 +178,110 @@ read_segmenter(const char *path, char **pos_names, uint32_t num_ids)
 					break;
 				}
 			}
-			uint32_t bit = rid * num_ids + lid;
-			if (boundary) {
-				bitmap[bit / 8] |= 1 << (bit % 8);
-			}
+			matrix[rid * num_ids + lid] = boundary;
 		}
 	}
-	return bitmap;
+	return matrix;
+}
+
+/*
+ * Classifies ids by their boundaries with other ids. boundary[id * id_stride +
+ * other * other_stride] is the one between id and other. Fills the class of
+ * each id and the first id of each class. Returns the number of classes.
+ */
+static uint32_t
+classify_ids(const bool *boundary, uint32_t num_ids, uint32_t id_stride, uint32_t other_stride,
+		uint8_t *classes, uint32_t *first_ids)
+{
+	uint32_t num_classes = 0;
+	for (uint32_t id = 0; id < num_ids; id++) {
+		uint32_t class = 0;
+		for (; class < num_classes; class++) {
+			uint32_t other = 0;
+			while (other < num_ids && boundary[id * id_stride + other * other_stride]
+					== boundary[first_ids[class] * id_stride + other * other_stride]) {
+				other++;
+			}
+			if (other == num_ids) {
+				break;
+			}
+		}
+		if (class == num_classes) {
+			assert(num_classes <= UINT8_MAX);
+			first_ids[num_classes++] = id;
+		}
+		classes[id] = class;
+	}
+	return num_classes;
 }
 
 static void
-add_word(struct word_list *list, struct word word)
+build_boundary(struct dict *dict, const bool *matrix)
+{
+	uint32_t num_ids = dict->header.num_ids;
+	uint8_t *rid_classes = malloc(num_ids);
+	uint8_t *lid_classes = malloc(num_ids);
+	uint32_t rids[UINT8_MAX + 1], lids[UINT8_MAX + 1];
+	uint32_t num_rids = classify_ids(matrix, num_ids, num_ids, 1, rid_classes, rids);
+	uint32_t num_lids = classify_ids(matrix, num_ids, 1, num_ids, lid_classes, lids);
+	uint8_t *boundary = malloc(num_rids * num_lids);
+	for (uint32_t r = 0; r < num_rids; r++) {
+		for (uint32_t l = 0; l < num_lids; l++) {
+			boundary[r * num_lids + l] = matrix[rids[r] * num_ids + lids[l]];
+		}
+	}
+	dict->header.num_rid_classes = num_rids;
+	dict->header.num_lid_classes = num_lids;
+	dict->rid_classes = rid_classes;
+	dict->lid_classes = lid_classes;
+	dict->boundary = boundary;
+}
+
+static int16_t
+most_common_cost(const int16_t *costs, uint32_t num)
+{
+	uint32_t counts[INT16_MAX + 1] = {0};
+	int16_t best = 0;
+	for (uint32_t i = 0; i < num; i++) {
+		assert(costs[i] >= 0);
+		counts[costs[i]]++;
+		if (counts[costs[i]] > counts[best]) {
+			best = costs[i];
+		}
+	}
+	return best;
+}
+
+static void
+build_connection(struct dict *dict, const int16_t *matrix)
+{
+	uint32_t num_ids = dict->header.num_ids;
+	int16_t *default_costs = malloc(num_ids * sizeof(*default_costs));
+	uint64_t *has_cost = calloc(num_ids * num_ids / 64 + 1, sizeof(*has_cost));
+	int16_t *costs = malloc(num_ids * num_ids * sizeof(*costs));
+	uint32_t num_costs = 0;
+	for (uint32_t rid = 0; rid < num_ids; rid++) {
+		default_costs[rid] = most_common_cost(matrix + rid * num_ids, num_ids);
+		for (uint32_t lid = 0; lid < num_ids; lid++) {
+			uint32_t i = rid * num_ids + lid;
+			if (matrix[i] != default_costs[rid]) {
+				has_cost[i / 64] |= UINT64_C(1) << (i % 64);
+				costs[num_costs++] = matrix[i];
+			}
+		}
+	}
+	dict->default_costs = default_costs;
+	bit_vector_init(&dict->has_cost, has_cost, num_ids * num_ids);
+	dict->connection_costs = costs;
+}
+
+static void
+add_word(struct word_list *list, struct dict_word word)
 {
 	if (list->len == list->cap) {
 		list->cap = list->cap ? list->cap * 2 : 1 << 16;
 		list->words = realloc(list->words, list->cap * sizeof(*list->words));
 	}
-	word.index = list->len;
 	list->words[list->len++] = word;
 }
 
@@ -234,7 +308,7 @@ read_words(const char *path, struct word_list *list)
 	while ((line = next_line(&text))) {
 		char *fields[5];
 		split_fields(line, fields, 5);
-		add_word(list, (struct word){
+		add_word(list, (struct dict_word){
 			.reading = fields[0],
 			.lid = atoi(fields[1]),
 			.rid = atoi(fields[2]),
@@ -255,7 +329,7 @@ add_character(struct word_list *list, const char *surface, char *readings)
 		}
 		char fullwidth[256];
 		to_fullwidth(fullwidth, sizeof(fullwidth), reading);
-		add_word(list, (struct word){
+		add_word(list, (struct dict_word){
 			.reading = strdup(fullwidth),
 			.surface = surface,
 		});
@@ -317,7 +391,7 @@ read_single_kanji(const char *path, struct word_list *list)
 		while (*p) {
 			const char *kanji = p;
 			utf8_next(&p);
-			add_word(list, (struct word){
+			add_word(list, (struct dict_word){
 				.reading = fields[0],
 				.surface = strndup(kanji, p - kanji),
 			});
@@ -325,62 +399,39 @@ read_single_kanji(const char *path, struct word_list *list)
 	}
 }
 
-static int
-compare_words(const void *a, const void *b)
+/* The functions below write what those in src/dict.c load. */
+static void
+write_array(FILE *out, const void *array, size_t size)
 {
-	const struct word *x = a, *y = b;
-	int ret = strcmp(x->reading, y->reading);
-	if (ret) {
-		return ret;
-	}
-	if (x->cost != y->cost) {
-		return x->cost - y->cost;
-	}
-	return x->index < y->index ? -1 : 1;
+	static const char padding[8];
+	fwrite(array, 1, size, out);
+	fwrite(padding, 1, (8 - size % 8) % 8, out);
 }
 
-/* Appends s to the string pool and returns its offset. */
-static uint32_t
-add_string(struct string_pool *pool, const char *s)
+static void
+write_bit_vector(FILE *out, const struct bit_vector *v)
 {
-	size_t len = strlen(s) + 1;
-	while (pool->size + len > pool->cap) {
-		pool->cap = pool->cap ? pool->cap * 2 : 1 << 20;
-		pool->data = realloc(pool->data, pool->cap);
-	}
-	uint32_t offset = pool->size;
-	memcpy(pool->data + offset, s, len);
-	pool->size += len;
-	return offset;
+	write_array(out, &v->num_bits, sizeof(v->num_bits));
+	write_array(out, v->words, (v->num_bits / 64 + 1) * sizeof(*v->words));
+	write_array(out, v->ranks, (v->num_bits / BIT_VECTOR_BLOCK_BITS + 1) * sizeof(*v->ranks));
 }
 
-/* Fills readings and entries, and returns the number of readings. */
-static uint32_t
-build_table(struct word_list *list, struct dict_reading *readings,
-		struct dict_entry *entries, struct string_pool *strings)
+static void
+write_trie(FILE *out, const struct trie *trie)
 {
-	if (list->len == 0) {
-		return 0;
-	}
-	const struct word *words = list->words;
-	qsort(list->words, list->len, sizeof(*list->words), compare_words);
-	uint32_t num_readings = 0;
-	for (uint32_t i = 0; i < list->len; i++) {
-		if (i == 0 || strcmp(words[i - 1].reading, words[i].reading)) {
-			readings[num_readings++] = (struct dict_reading){
-				.key = add_string(strings, words[i].reading),
-				.first = i,
-			};
-		}
-		readings[num_readings - 1].count++;
-		entries[i] = (struct dict_entry){
-			.surface = add_string(strings, words[i].surface),
-			.lid = words[i].lid,
-			.rid = words[i].rid,
-			.cost = words[i].cost,
-		};
-	}
-	return num_readings;
+	write_bit_vector(out, &trie->children);
+	write_array(out, trie->labels, trie_num_nodes(trie));
+}
+
+static void
+write_table(FILE *out, const struct dict_table *table, uint32_t num_tokens)
+{
+	write_trie(out, &table->readings);
+	write_trie(out, &table->surfaces);
+	write_bit_vector(out, &table->token_groups);
+	write_array(out, table->tokens, num_tokens * sizeof(*table->tokens));
+	write_array(out, &table->num_pos, sizeof(table->num_pos));
+	write_array(out, table->pos, table->num_pos * sizeof(*table->pos));
 }
 
 int
@@ -394,8 +445,16 @@ main(int argc, char **argv)
 
 	char **pos_names;
 	uint32_t num_ids = read_ids(argv[2], &pos_names);
-	uint8_t *boundary = read_segmenter(argv[3], pos_names, num_ids);
-	int16_t *connection = read_connection(argv[4], num_ids);
+	struct dict dict = {
+		.header = {
+			.num_ids = num_ids,
+			.unknown_id = find_id(pos_names, num_ids, UNKNOWN_POS),
+			.arabic_number_id = find_id(pos_names, num_ids, ARABIC_NUMBER_POS),
+			.kanji_number_id = find_id(pos_names, num_ids, KANJI_NUMBER_POS),
+		},
+	};
+	build_boundary(&dict, read_segmenter(argv[3], pos_names, num_ids));
+	build_connection(&dict, read_connection(argv[4], num_ids));
 
 	struct word_list lists[DICT_NUM_TABLES] = {0};
 	read_single_kanji(argv[7], &lists[DICT_SINGLE_KANJI]);
@@ -405,40 +464,23 @@ main(int argc, char **argv)
 		read_words(argv[i], &lists[DICT_SYSTEM]);
 	}
 
-	struct dict_header header = {
-		.num_ids = num_ids,
-		.unknown_id = find_id(pos_names, num_ids, UNKNOWN_POS),
-		.arabic_number_id = find_id(pos_names, num_ids, ARABIC_NUMBER_POS),
-		.kanji_number_id = find_id(pos_names, num_ids, KANJI_NUMBER_POS),
-	};
-	uint32_t num_words = 0;
-	for (int t = 0; t < DICT_NUM_TABLES; t++) {
-		num_words += lists[t].len;
-	}
-	struct dict_reading *readings = calloc(num_words, sizeof(*readings));
-	struct dict_entry *entries = calloc(num_words, sizeof(*entries));
-	uint32_t num_readings = 0, num_entries = 0;
-	struct string_pool strings = {0};
-	for (int t = 0; t < DICT_NUM_TABLES; t++) {
-		header.num_readings[t] = build_table(&lists[t], readings + num_readings,
-			entries + num_entries, &strings);
-		header.num_entries[t] = lists[t].len;
-		num_readings += header.num_readings[t];
-		num_entries += header.num_entries[t];
-	}
-	header.strings_size = strings.size;
-
 	FILE *out = fopen(argv[1], "wb");
 	if (!out) {
 		perror(argv[1]);
 		return 1;
 	}
-	fwrite(&header, sizeof(header), 1, out);
-	fwrite(readings, sizeof(*readings), num_readings, out);
-	fwrite(entries, sizeof(*entries), num_entries, out);
-	fwrite(connection, sizeof(*connection), num_ids * num_ids, out);
-	fwrite(boundary, 1, (num_ids * num_ids + 7) / 8, out);
-	fwrite(strings.data, 1, strings.size, out);
+	write_array(out, &dict.header, sizeof(dict.header));
+	for (int t = 0; t < DICT_NUM_TABLES; t++) {
+		dict_table_build(&dict.tables[t], lists[t].words, lists[t].len);
+		write_table(out, &dict.tables[t], lists[t].len);
+	}
+	write_array(out, dict.default_costs, num_ids * sizeof(*dict.default_costs));
+	write_bit_vector(out, &dict.has_cost);
+	uint32_t num_costs = bit_vector_rank(&dict.has_cost, dict.has_cost.num_bits);
+	write_array(out, dict.connection_costs, num_costs * sizeof(*dict.connection_costs));
+	write_array(out, dict.rid_classes, num_ids);
+	write_array(out, dict.lid_classes, num_ids);
+	write_array(out, dict.boundary, dict.header.num_rid_classes * dict.header.num_lid_classes);
 	if (fclose(out)) {
 		perror(argv[1]);
 		return 1;

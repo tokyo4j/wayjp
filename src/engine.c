@@ -327,24 +327,23 @@ converted_text(const struct engine *e, char *dst, size_t size)
 
 /*
  * Converts the composition as CMD_CONVERT would, leaving the composition as is.
- * It must have kana. The result is valid until the next call.
+ * It must have kana.
  */
-static struct suggestion
-convert_live(struct engine *e)
+static void
+convert_live(struct engine *e, struct suggestion *live)
 {
 	struct composer composer = e->composer;
 	composer_flush_kana(&e->composer);
-	composer_kana(&e->composer, 0, e->composer.len, e->live_reading, sizeof(e->live_reading));
+	composer_kana(&e->composer, 0, e->composer.len, live->reading, sizeof(live->reading));
 	convert_from(e, 0, 0);
 	e->composer = composer;
 
-	int cost = dict_connection_cost(e->dict, e->segs[e->num_segs - 1].rid, BOS_EOS_ID);
+	live->cost = dict_connection_cost(e->dict, e->segs[e->num_segs - 1].rid, BOS_EOS_ID);
 	for (int i = 0; i < e->num_segs; i++) {
-		cost += e->segs[i].cost;
+		live->cost += e->segs[i].cost;
 	}
-	converted_text(e, e->live_surface, sizeof(e->live_surface));
+	converted_text(e, live->surface, sizeof(live->surface));
 	e->num_segs = 0;
-	return (struct suggestion){e->live_reading, e->live_surface, cost};
 }
 
 /* Suggests words for the composition, with none of them selected */
@@ -360,7 +359,7 @@ update_suggestions(struct engine *e)
 	struct suggestion live;
 	bool has_kana = composer->len > 0;
 	if (has_kana) {
-		live = convert_live(e);
+		convert_live(e, &live);
 	}
 	e->num_suggestions = suggest(e->dict, e->commits, composer,
 		has_kana ? &live : NULL, e->suggestions);
