@@ -52,7 +52,6 @@ Conversion:
 UI:
 
 - [x] HiDPI scaling of the popup
-- [ ] Mouse selection of candidates
 - [x] Tray icon
   - Shows the input mode, and clicking it turns the IME on or off.
 
@@ -71,3 +70,4 @@ Configuration (keep it minimal):
 - Word usage notes
 - Settings GUI
 - input-method-unstable-v2
+- Mouse selection of candidates
