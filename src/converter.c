@@ -34,6 +34,11 @@
 /* Number of the top candidates of each segment searched for collocations */
 #define COLLOCATION_CANDIDATES 12
 
+/* What "-" typed as "ー" becomes in halfwidth */
+#define HALFWIDTH_LONG_VOWEL 0xff70
+/* Size of a buffer for any reading in halfwidth, where "が" takes two characters */
+#define POSTCODE_SIZE (READING_MAX * 6 + 1)
+
 /* A path from a node to the end of a segment */
 struct partial_path {
 	int node;
@@ -376,6 +381,42 @@ find_symbols(const struct dict_table *table, const char *reading)
 	return dict_find(table, key, strlen(key));
 }
 
+/*
+ * Finds the addresses for a NUL-terminated reading such as "１００ー０００１",
+ * and stores it as a postcode, "100-0001".
+ */
+static struct range
+find_addresses(const struct dict_table *table, const char *reading, char postcode[POSTCODE_SIZE])
+{
+	char halfwidth[POSTCODE_SIZE];
+	to_halfwidth(halfwidth, sizeof(halfwidth), reading);
+	const char *p = halfwidth;
+	char *dst = postcode;
+	while (*p) {
+		uint32_t cp = utf8_next(&p);
+		dst += utf8_encode(cp == HALFWIDTH_LONG_VOWEL ? '-' : cp, dst);
+	}
+	*dst = '\0';
+	return dict_find(table, postcode, strlen(postcode));
+}
+
+/* Adds the addresses if the reading is a postcode, and the first one with the postcode. */
+static void
+add_addresses(struct segment *seg, const struct dict_table *table, const char *reading)
+{
+	char postcode[POSTCODE_SIZE];
+	struct range r = find_addresses(table, reading, postcode);
+	for (uint32_t i = r.begin; i < r.end && !is_full(seg); i++) {
+		char address[DICT_STRING_SIZE];
+		dict_surface(table, dict_entry(table, i).surface, address);
+		segment_add_candidate(seg, address);
+		if (i == r.begin) {
+			str_append(postcode, sizeof(postcode), "　");
+			add_candidate(seg, postcode, address, false);
+		}
+	}
+}
+
 /* Adds up to max symbols etc. that are not in the candidates yet. */
 static void
 add_symbols(struct segment *seg, const struct dict_table *table, const char *reading, int max)
@@ -391,9 +432,10 @@ add_symbols(struct segment *seg, const struct dict_table *table, const char *rea
 
 /*
  * Fills the candidates of a segment whose best path is nodes[0..num_nodes).
- * Candidates are the best path, other paths ranked by the costs in this
- * context, the best path with its first word replaced with dates, and symbols,
- * emoji and single kanji for the whole segment.
+ * Candidates are the addresses if the reading is a postcode, the best path,
+ * other paths ranked by the costs in this context, the best path with its first
+ * word replaced with dates, and symbols, emoji and single kanji for the whole
+ * segment.
  */
 static void
 fill_candidates(struct segment *seg, const struct dict *dict, const char *reading,
@@ -417,10 +459,12 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 		append_surface(suffix, sizeof(suffix), &nodes[i], reading, offsets);
 	}
 	str_append(text, sizeof(text), suffix);
-	add_word_candidate(seg, reading, offsets, nodes[0].end, text);
 
 	char seg_reading[READING_MAX * 4 + 1] = "";
 	memcpy(seg_reading, reading + offsets[seg->begin], offsets[seg->end] - offsets[seg->begin]);
+	add_addresses(seg, &dict->tables[DICT_ADDRESS], seg_reading);
+	add_word_candidate(seg, reading, offsets, nodes[0].end, text);
+
 	const struct dict_table *symbols = &dict->tables[DICT_SYMBOL];
 	const struct dict_table *emoji = &dict->tables[DICT_EMOJI];
 	/*
@@ -516,9 +560,12 @@ convert(const struct dict *dict, const char *reading, int begin, uint16_t prev_r
 	int len = utf8_offsets(reading, offsets, READING_MAX);
 	assert(len >= 0);
 
-	/* Keep a reading of symbols together, e.g. "ー＞" for "→" */
+	/* Keep a reading of symbols together, e.g. "ー＞" for "→", and a postcode */
 	struct range symbols = find_symbols(&dict->tables[DICT_SYMBOL], reading + offsets[begin]);
-	if (num_fixed == 0 && symbols.begin < symbols.end) {
+	char postcode[POSTCODE_SIZE];
+	struct range addresses = find_addresses(&dict->tables[DICT_ADDRESS],
+		reading + offsets[begin], postcode);
+	if (num_fixed == 0 && (symbols.begin < symbols.end || addresses.begin < addresses.end)) {
 		segs[0].begin = begin;
 		segs[0].end = len;
 		num_fixed = 1;

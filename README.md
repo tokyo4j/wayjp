@@ -11,7 +11,7 @@ IBus. The conversion engine is its own, and uses the dictionary data of
 - Romaji input with conversion by segments
 - Suggestions while typing, from the dictionary and previously committed text
 - Learning of the picked candidates
-- Conversion of numbers, dates, symbols and emoji
+- Conversion of numbers, dates, symbols, emoji and postcodes
 - Reconversion of the selected text
 - User dictionary
 - Tray icon that shows the input mode
@@ -130,9 +130,12 @@ candidates for each line of romaji:
 echo watashihanihongowonyuuryokushimasu | build/convert
 ```
 
-`tools/fetch-mozc-data.sh` updates the dictionary data in `data/mozc/`.
+`tools/fetch-mozc-data.sh` updates the dictionary data in `data/mozc/`, and
+`tools/fetch-postcodes.sh` updates the addresses in `data/postcode.tsv`.
 
 ## License
 
 [MIT](LICENSE). The data in `data/mozc/` is under
-[its own licenses](data/mozc/LICENSE).
+[its own licenses](data/mozc/LICENSE). `data/postcode.tsv` is generated from the
+[data of Japan Post](https://www.post.japanpost.jp/zipcode/download.html), on
+which it does not claim copyright.

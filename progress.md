@@ -42,6 +42,7 @@ Conversion:
     katakana.
   - Eisu (Caps Lock), or Shift+Muhenkan before typing: toggles the alphanumeric
     mode, where Space inserts a space and Henkan converts.
+- [x] Addresses for postcodes, e.g. `100-0001`
 - [x] Collocation rules for ranking. mozc's public data only has 40 phrases,
       so they rarely apply.
 - [x] N-best paths for candidates
@@ -61,7 +62,6 @@ UI:
 ## Not planned
 
 - Calculator
-- Postcodes
 - Word usage notes
 - Settings GUI
 - input-method-unstable-v2

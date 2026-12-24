@@ -3,7 +3,7 @@
  * src/dict.h.
  *
  * Usage: mkdict OUTPUT ID_DEF SEGMENTER_DEF CONNECTION SYMBOL EMOJI SINGLE_KANJI
- *               COLLOCATION DICTIONARY...
+ *               COLLOCATION POSTCODE DICTIONARY...
  */
 #include <assert.h>
 #include <regex.h>
@@ -411,6 +411,19 @@ read_collocations(const char *path, struct word_list *list)
 	}
 }
 
+/* Reads lines "<postcode>\t<address>". */
+static void
+read_postcodes(const char *path, struct word_list *list)
+{
+	char *text = read_file(path);
+	char *line;
+	while ((line = next_line(&text))) {
+		char *fields[2];
+		split_fields(line, fields, 2);
+		add_word(list, (struct dict_word){.reading = fields[0], .surface = fields[1]});
+	}
+}
+
 /* The functions below write what those in src/dict.c load. */
 static void
 write_array(FILE *out, const void *array, size_t size)
@@ -449,9 +462,9 @@ write_table(FILE *out, const struct dict_table *table, uint32_t num_tokens)
 int
 main(int argc, char **argv)
 {
-	if (argc < 10) {
+	if (argc < 11) {
 		fprintf(stderr, "usage: %s OUTPUT ID_DEF SEGMENTER_DEF CONNECTION "
-			"SYMBOL EMOJI SINGLE_KANJI COLLOCATION DICTIONARY...\n", argv[0]);
+			"SYMBOL EMOJI SINGLE_KANJI COLLOCATION POSTCODE DICTIONARY...\n", argv[0]);
 		return 1;
 	}
 
@@ -473,7 +486,8 @@ main(int argc, char **argv)
 	read_symbols(argv[5], &lists[DICT_SYMBOL], &lists[DICT_SINGLE_KANJI]);
 	read_emoji(argv[6], &lists[DICT_EMOJI]);
 	read_collocations(argv[8], &lists[DICT_COLLOCATION]);
-	for (int i = 9; i < argc; i++) {
+	read_postcodes(argv[9], &lists[DICT_ADDRESS]);
+	for (int i = 10; i < argc; i++) {
 		read_words(argv[i], &lists[DICT_SYSTEM]);
 	}
 

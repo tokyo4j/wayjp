@@ -59,7 +59,7 @@ foreach xml : [
     command : [scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 endforeach
 
-# Dictionary compiled from mozc's data, fetched by tools/fetch-mozc-data.sh
+# Dictionary compiled from the data fetched by tools/fetch-*.sh
 mkdict = executable('mkdict',
   'tools/mkdict.c',
   'src/bit_vector.c',
@@ -75,6 +75,7 @@ dict_inputs = [
   'data/mozc/emoji_data.tsv',
   'data/mozc/single_kanji.tsv',
   'data/mozc/collocation.txt',
+  'data/postcode.tsv',
 ]
 foreach i : range(10)
   dict_inputs += 'data/mozc/dictionary0@0@.txt'.format(i)
