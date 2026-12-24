@@ -23,6 +23,34 @@ Planned features, in order. See `refs/mozc` for how mozc implements them.
   - Show candidates while typing, using prefix search over the dictionary and
     history.
 
+## Later
+
+Other gaps compared to fcitx5/mozc, in no particular order.
+
+Conversion:
+
+- [ ] Date and time candidates, e.g. for `kyou` and `ima`
+- [ ] Persistent katakana and alphanumeric modes
+- [ ] Collocation rules for ranking
+- [ ] N-best paths for candidates. Currently they only replace the first word
+      of a segment or the whole segment.
+- [ ] Reconversion of the selected text, using `handle_surrounding_text()`
+- [ ] Use the text before the cursor as context for conversion
+
+UI:
+
+- [ ] HiDPI scaling of the popup
+- [ ] Mouse selection of candidates
+- [ ] Tray icon
+
+Configuration (keep it minimal):
+
+- [ ] Keymap
+- [ ] Romaji table
+- [ ] Kana input
+- [ ] Font
+- [ ] Punctuation style
+
 ## Not planned
 
 - Calculator
