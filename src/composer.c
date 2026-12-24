@@ -150,6 +150,12 @@ is_upper(char ch)
 	return ch >= 'A' && ch <= 'Z';
 }
 
+static bool
+is_letter(uint32_t cp)
+{
+	return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
+}
+
 /* Whether ch is typed as is, rather than as romaji */
 static bool
 is_latin_input(const struct composer *c, char ch)
@@ -202,6 +208,26 @@ composer_input(struct composer *c, char ch)
 		return;
 	}
 	insert(c, input, input);
+}
+
+void
+composer_set_reading(struct composer *c, const char *reading)
+{
+	composer_clear(c);
+	while (*reading) {
+		const char *start = reading;
+		uint32_t cp = utf8_next(&reading);
+		struct chunk chunk = {0};
+		memcpy(chunk.raw, start, reading - start);
+		if (is_letter(cp) || cp == ' ') {
+			strcpy(chunk.kana, chunk.raw);
+		} else {
+			/* Same as typed digits and symbols */
+			to_fullwidth(chunk.kana, sizeof(chunk.kana), chunk.raw);
+		}
+		strcpy(chunk.text, chunk.kana);
+		insert_chunk(c, chunk);
+	}
 }
 
 void

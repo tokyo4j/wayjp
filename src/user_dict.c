@@ -48,18 +48,7 @@ static bool
 is_valid_string(const char *s)
 {
 	size_t len = strlen(s);
-	if (len == 0 || len >= DICT_STRING_SIZE || strchr(s, '\t')) {
-		return false;
-	}
-	while (*s) {
-		const char *c = s;
-		char utf8[4];
-		int utf8_len = utf8_encode(utf8_next(&s), utf8);
-		if (s - c != utf8_len || memcmp(c, utf8, utf8_len)) {
-			return false;
-		}
-	}
-	return true;
+	return len > 0 && len < DICT_STRING_SIZE && !strchr(s, '\t') && utf8_is_valid(s);
 }
 
 /* Splits text in place into words, which point into it. Returns the number of words. */

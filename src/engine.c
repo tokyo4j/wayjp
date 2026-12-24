@@ -2,6 +2,9 @@
 #include <string.h>
 #include "engine.h"
 #include "kana.h"
+#include "reverse.h"
+
+#define IDEOGRAPHIC_SPACE 0x3000
 
 _Static_assert(COMPOSER_MAX <= READING_MAX, "a composition must fit in a reading");
 
@@ -36,6 +39,7 @@ enum command {
 	CMD_CANCEL_CONVERSION,
 	CMD_CONVERT,
 	CMD_CONVERT_OR_SPACE,
+	CMD_RECONVERT,
 	CMD_CONVERT_NEXT,
 	CMD_CONVERT_PREV,
 	CMD_SELECT_SUGGESTION,
@@ -88,6 +92,7 @@ static const struct binding bindings[] = {
 	{STATE_PRECOMPOSITION, 0, XKB_KEY_Eisu_toggle, CMD_TOGGLE_ALPHANUMERIC},
 	{STATE_PRECOMPOSITION, 0, XKB_KEY_Muhenkan, CMD_SWITCH_KANA_MODE},
 	{STATE_PRECOMPOSITION, S, XKB_KEY_Muhenkan, CMD_TOGGLE_ALPHANUMERIC},
+	{STATE_PRECOMPOSITION, 0, XKB_KEY_Henkan, CMD_RECONVERT},
 	{STATE_PRECOMPOSITION, 0, XKB_KEY_space, CMD_INSERT_SPACE},
 	{STATE_PRECOMPOSITION, C | S, XKB_KEY_space, CMD_INSERT_SPACE},
 	{STATE_PRECOMPOSITION, S, XKB_KEY_space, CMD_INSERT_HALF_SPACE},
@@ -235,10 +240,67 @@ void
 engine_reset(struct engine *e)
 {
 	composer_clear(&e->composer);
+	e->original[0] = '\0';
 	e->num_segs = 0;
 	e->num_suggestions = 0;
 	e->focus = 0;
 	e->show_candidates = false;
+}
+
+/* Whether a byte of UTF-8 is the first one of a character, or the terminator */
+static bool
+is_char_begin(char byte)
+{
+	return (byte & 0xc0) != 0x80;
+}
+
+/* Returns the beginning of the last CONTEXT_MAX characters of text[0..end) after whitespace */
+static size_t
+context_begin(const char *text, size_t end)
+{
+	size_t begin = end;
+	for (int i = 0; i < CONTEXT_MAX && begin > 0; i++) {
+		size_t prev = begin - 1;
+		while (!is_char_begin(text[prev])) {
+			prev--;
+		}
+		const char *p = text + prev;
+		uint32_t cp = utf8_next(&p);
+		if (cp <= ' ' || cp == IDEOGRAPHIC_SPACE) {
+			break;
+		}
+		begin = prev;
+	}
+	return begin;
+}
+
+void
+engine_set_surrounding_text(struct engine *e, const char *text, size_t cursor, size_t anchor)
+{
+	size_t begin = cursor < anchor ? cursor : anchor;
+	size_t end = cursor < anchor ? anchor : cursor;
+	/* Applications are not trusted to send valid text */
+	if (end > strlen(text) || !utf8_is_valid(text)
+			|| !is_char_begin(text[begin]) || !is_char_begin(text[end])) {
+		text = "";
+		begin = end = 0;
+	}
+
+	size_t selection_len = end - begin;
+	if (selection_len >= sizeof(e->selection)) {
+		selection_len = 0;
+	}
+	memcpy(e->selection, text + begin, selection_len);
+	e->selection[selection_len] = '\0';
+
+	char context[sizeof(e->context)] = "";
+	size_t context_offset = context_begin(text, begin);
+	memcpy(context, text + context_offset, begin - context_offset);
+	/* Sent on every change of the preedit, which does not change the context */
+	if (strcmp(context, e->context)) {
+		strcpy(e->context, context);
+		e->context_rid = reverse_last_rid(e->dict, context);
+	}
 }
 
 static enum state
@@ -291,7 +353,7 @@ convert_from(struct engine *e, int index, int num_fixed)
 	char reading[TEXT_MAX];
 	composer_kana(&e->composer, 0, e->composer.len, reading, sizeof(reading));
 	int begin = index > 0 ? e->segs[index - 1].end : 0;
-	uint16_t prev_rid = index > 0 ? e->segs[index - 1].rid : 0;
+	uint16_t prev_rid = index > 0 ? e->segs[index - 1].rid : e->context_rid;
 	e->num_segs = index + convert(e->dict, reading, begin, prev_rid, e->segs + index, num_fixed);
 
 	for (int i = index; i < e->num_segs; i++) {
@@ -322,6 +384,21 @@ start_conversion(struct engine *e, bool whole)
 	}
 	convert_from(e, 0, whole ? 1 : 0);
 	e->focus = 0;
+}
+
+/* Converts the selected text again from its reading, which replaces the selection */
+static void
+reconvert(struct engine *e)
+{
+	char reading[READING_MAX * DICT_STRING_SIZE];
+	if (strpbrk(e->selection, "\t\r\n")
+			|| !reverse_convert(e->dict, e->selection, reading)) {
+		return;
+	}
+	composer_set_reading(&e->composer, reading);
+	strcpy(e->original, e->selection);
+	start_conversion(e, false);
+	e->show_candidates = true;
 }
 
 static void
@@ -387,7 +464,7 @@ update_suggestions(struct engine *e)
 	if (has_kana) {
 		convert_live(e, &live);
 	}
-	e->num_suggestions = suggest(e->dict, e->commits, composer,
+	e->num_suggestions = suggest(e->dict, e->commits, composer, e->context_rid,
 		has_kana ? &live : NULL, e->suggestions);
 	struct segment *seg = &e->segs[0];
 	seg->selected = -1;
@@ -479,6 +556,7 @@ commit_first_segment(struct engine *e)
 	int len = e->segs[0].end;
 	commit_segment(e, &e->segs[0]);
 	composer_remove_head(&e->composer, len);
+	e->original[0] = '\0';
 	e->num_segs--;
 	memmove(&e->segs[0], &e->segs[1], e->num_segs * sizeof(e->segs[0]));
 	for (int i = 0; i < e->num_segs; i++) {
@@ -620,6 +698,7 @@ run_command(struct engine *e, enum command command)
 		commit_first_segment(e);
 		break;
 	case CMD_CANCEL:
+		str_append(e->commit, sizeof(e->commit), e->original);
 		engine_reset(e);
 		break;
 	case CMD_CANCEL_CONVERSION:
@@ -639,6 +718,9 @@ run_command(struct engine *e, enum command command)
 		} else {
 			start_conversion(e, false);
 		}
+		break;
+	case CMD_RECONVERT:
+		reconvert(e);
 		break;
 	case CMD_CONVERT_NEXT:
 		move_candidate(e, 1);
@@ -749,6 +831,10 @@ bool
 engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
 {
 	bool handled = handle_key(e, sym, modifiers);
+	if (composer_is_empty(&e->composer)) {
+		/* It may have been deleted by Backspace, etc. */
+		engine_reset(e);
+	}
 	if (e->num_segs == 0) {
 		update_suggestions(e);
 	}

@@ -1,8 +1,8 @@
 /*
- * Kana-kanji conversion: builds a lattice of dictionary words over the
- * reading, finds the lowest-cost path with the Viterbi algorithm, and splits
- * the path into bunsetsu with mozc's segmenter rules. The candidates of each
- * bunsetsu are the lowest-cost paths over its reading, found by A* search.
+ * Kana-kanji conversion: finds the lowest-cost path over a lattice of words
+ * read as the reading, and splits it into bunsetsu with mozc's segmenter rules.
+ * The candidates of each bunsetsu are the lowest-cost paths over its reading,
+ * found by A* search.
  */
 #include <assert.h>
 #include <limits.h>
@@ -13,10 +13,6 @@
 #include "kana.h"
 #include "number.h"
 
-/* Word cost of a single character not found in the dictionary */
-#define UNKNOWN_COST 12000
-/* Word cost of a generated number, which competes with words like "三重苦" */
-#define NUMBER_COST 5000
 /*
  * Limits on paths for candidates from mozc, relative to the best path. The
  * structure cost is the sum of the connection costs inside a segment, which is
@@ -38,34 +34,6 @@
 /* Number of the top candidates of each segment searched for collocations */
 #define COLLOCATION_CANDIDATES 12
 
-enum node_type {
-	NODE_WORD,
-	NODE_NUMBER,   /* number read in kana, whose surface is generated */
-	NODE_DIGITS,   /* these are left as they are read */
-	NODE_UNKNOWN,
-};
-
-struct node {
-	enum node_type type;
-	int begin, end;  /* character offsets */
-	uint16_t lid, rid;
-	int cost;
-	/* Only for NODE_WORD */
-	const struct dict_table *table;
-	uint32_t surface;
-	/* Viterbi state */
-	int total;          /* cost of the best path from BOS to this node */
-	int prev;           /* best previous node, or -1 for BOS */
-	int next_same_end;  /* node added before this one with the same end, or -1 */
-};
-
-/* Words over a part of the reading */
-struct lattice {
-	struct node *nodes;
-	int num_nodes, cap;
-	int end_heads[READING_MAX + 1];  /* last added node by end, or -1 */
-};
-
 /* A path from a node to the end of a segment */
 struct partial_path {
 	int node;
@@ -81,28 +49,6 @@ struct path_search {
 	int *heap;  /* paths to extend, with the lowest total at the top */
 	int heap_len;
 };
-
-static void
-add_node(struct lattice *lattice, struct node node)
-{
-	if (lattice->num_nodes == lattice->cap) {
-		lattice->cap = lattice->cap ? lattice->cap * 2 : 256;
-		lattice->nodes = realloc(lattice->nodes, lattice->cap * sizeof(*lattice->nodes));
-	}
-	lattice->nodes[lattice->num_nodes++] = node;
-}
-
-static bool
-is_ascii(uint32_t cp)
-{
-	return cp < 0x80;
-}
-
-static bool
-is_fullwidth_digit(uint32_t cp)
-{
-	return cp >= 0xff10 && cp <= 0xff19;
-}
 
 static bool
 is_kanji(uint32_t cp)
@@ -132,62 +78,30 @@ is_single_kanji_or_kana(const char *text)
 	return true;
 }
 
-/* Returns the number of leading characters of s that satisfy pred, up to max. */
-static int
-span(const char *s, int max, bool (*pred)(uint32_t))
-{
-	int n = 0;
-	while (n < max && pred(utf8_next(&s))) {
-		n++;
-	}
-	return n;
-}
-
-/*
- * Builds the lattice over reading[begin..end) (in characters; offsets maps
- * them to bytes) and finds the best path to each node.
- */
+/* Builds the lattice over reading[begin..end) (in characters; offsets maps them to bytes). */
 static void
 build_lattice(struct lattice *lattice, const struct dict *dict, const char *reading,
 		const int *offsets, int begin, int end, uint16_t prev_rid)
 {
-	*lattice = (struct lattice){0};
-	int *end_heads = lattice->end_heads;
-	for (int i = begin; i <= end; i++) {
-		end_heads[i] = -1;
-	}
-
+	lattice_init(lattice, dict, begin, end, prev_rid);
 	for (int b = begin; b < end; b++) {
-		if (b > begin && end_heads[b] < 0) {
-			/* Inside a run of digits or Latin characters */
+		if (!lattice_is_reachable(lattice, b)) {
 			continue;
 		}
 		int first = lattice->num_nodes;
-		int num_digits = span(reading + offsets[b], end - b, is_fullwidth_digit);
-		int num_latin = span(reading + offsets[b], end - b, is_ascii);
 		for (int e = b + 1; e <= end; e++) {
 			for (int t = 0; t < DICT_NUM_WORD_TABLES; t++) {
 				const struct dict_table *table = &dict->tables[t];
 				struct range r = dict_find(table,
 					reading + offsets[b], offsets[e] - offsets[b]);
 				for (uint32_t i = r.begin; i < r.end; i++) {
-					struct dict_entry entry = dict_entry(table, i);
-					add_node(lattice, (struct node){
-						.type = NODE_WORD,
-						.begin = b,
-						.end = e,
-						.lid = entry.lid,
-						.rid = entry.rid,
-						.cost = entry.cost,
-						.table = table,
-						.surface = entry.surface,
-					});
+					lattice_add_word(lattice, table, i, b, e);
 				}
 			}
 			struct number number;
 			if (number_parse(&number, reading + offsets[b], offsets[e] - offsets[b])
 					&& number.is_long) {
-				add_node(lattice, (struct node){
+				lattice_add(lattice, (struct node){
 					.type = NODE_NUMBER,
 					.begin = b,
 					.end = e,
@@ -197,39 +111,8 @@ build_lattice(struct lattice *lattice, const struct dict *dict, const char *read
 				});
 			}
 		}
-		/* Ensures the end is reachable */
-		int run = num_digits + num_latin > 0 ? num_digits + num_latin : 1;
-		uint16_t id = num_digits > 0 ? dict->header.arabic_number_id : dict->header.unknown_id;
-		add_node(lattice, (struct node){
-			.type = num_digits > 0 ? NODE_DIGITS : NODE_UNKNOWN,
-			.begin = b,
-			.end = b + run,
-			.lid = id,
-			.rid = id,
-			.cost = num_digits > 0 ? NUMBER_COST : UNKNOWN_COST,
-		});
-
-		struct node *nodes = lattice->nodes;
-		for (int i = first; i < lattice->num_nodes; i++) {
-			struct node *node = &nodes[i];
-			node->prev = -1;
-			node->total = INT_MAX;
-			if (b == begin) {
-				node->total = dict_connection_cost(dict, prev_rid, node->lid);
-			}
-			/* From the last added node, so <= prefers the first added one on ties */
-			for (int j = end_heads[b]; j >= 0; j = nodes[j].next_same_end) {
-				int total = nodes[j].total
-					+ dict_connection_cost(dict, nodes[j].rid, node->lid);
-				if (total <= node->total) {
-					node->total = total;
-					node->prev = j;
-				}
-			}
-			node->total += node->cost;
-			node->next_same_end = end_heads[node->end];
-			end_heads[node->end] = i;
-		}
+		lattice_add_unread(lattice, reading + offsets[b], b);
+		lattice_connect(lattice, first);
 	}
 }
 
@@ -243,26 +126,7 @@ viterbi(const struct dict *dict, const char *reading, const int *offsets,
 {
 	struct lattice lattice;
 	build_lattice(&lattice, dict, reading, offsets, begin, end, prev_rid);
-	const struct node *nodes = lattice.nodes;
-
-	int best = -1, best_total = INT_MAX;
-	for (int j = lattice.end_heads[end]; j >= 0; j = nodes[j].next_same_end) {
-		int total = nodes[j].total + dict_connection_cost(dict, nodes[j].rid, BOS_EOS_ID);
-		if (total <= best_total) {
-			best_total = total;
-			best = j;
-		}
-	}
-	assert(best >= 0);
-
-	int len = 0;
-	for (int j = best; j >= 0; j = nodes[j].prev) {
-		len++;
-	}
-	int i = len;
-	for (int j = best; j >= 0; j = nodes[j].prev) {
-		path[--i] = nodes[j];
-	}
+	int len = lattice_best_path(&lattice, path);
 	free(lattice.nodes);
 	return len;
 }
@@ -447,7 +311,7 @@ append_surface(char *dst, size_t size, const struct node *node,
 	switch (node->type) {
 	case NODE_WORD: {
 		char surface[DICT_STRING_SIZE];
-		dict_surface(node->table, node->surface, surface);
+		dict_surface(node->table, dict_entry(node->table, node->token).surface, surface);
 		str_append(dst, size, surface);
 		break;
 	}
@@ -649,12 +513,8 @@ convert(const struct dict *dict, const char *reading, int begin, uint16_t prev_r
 		struct segment *segs, int num_fixed)
 {
 	int offsets[READING_MAX + 1];
-	int len = 0;
-	for (const char *p = reading; *p; utf8_next(&p)) {
-		assert(len < READING_MAX);
-		offsets[len++] = p - reading;
-	}
-	offsets[len] = strlen(reading);
+	int len = utf8_offsets(reading, offsets, READING_MAX);
+	assert(len >= 0);
 
 	/* Keep a reading of symbols together, e.g. "ー＞" for "→" */
 	struct range symbols = find_symbols(&dict->tables[DICT_SYMBOL], reading + offsets[begin]);

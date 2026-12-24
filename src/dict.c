@@ -68,3 +68,11 @@ dict_surface(const struct dict_table *table, uint32_t surface, char dst[DICT_STR
 {
 	trie_string(&table->surfaces, surface, dst, DICT_STRING_SIZE);
 }
+
+void
+dict_reading(const struct dict_table *table, uint32_t token, char dst[DICT_STRING_SIZE])
+{
+	/* The number of terminators of groups before the token */
+	uint32_t node = bit_vector_select(&table->token_groups, true, token + 1) - token;
+	trie_string(&table->readings, node, dst, DICT_STRING_SIZE);
+}

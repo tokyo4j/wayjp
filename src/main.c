@@ -256,6 +256,8 @@ static void
 handle_surrounding_text(void *data, struct zwp_input_method_context_v1 *context,
 		const char *text, uint32_t cursor, uint32_t anchor)
 {
+	struct wayjp *wayjp = data;
+	engine_set_surrounding_text(wayjp->engine, text, cursor, anchor);
 }
 
 static void
@@ -322,6 +324,8 @@ deactivate(struct wayjp *wayjp)
 	wayjp->keyboard = NULL;
 	wayjp->context = NULL;
 	engine_reset(wayjp->engine);
+	/* Not all applications send it, so do not leave that of the last one */
+	engine_set_surrounding_text(wayjp->engine, "", 0, 0);
 	popup_hide(&wayjp->popup);
 }
 

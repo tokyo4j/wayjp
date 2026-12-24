@@ -100,6 +100,9 @@ struct range dict_find(const struct dict_table *table, const char *key, size_t l
 
 void dict_surface(const struct dict_table *table, uint32_t surface, char dst[DICT_STRING_SIZE]);
 
+/* Restores the reading of a token. */
+void dict_reading(const struct dict_table *table, uint32_t token, char dst[DICT_STRING_SIZE]);
+
 static inline struct dict_entry
 dict_entry(const struct dict_table *table, uint32_t index)
 {

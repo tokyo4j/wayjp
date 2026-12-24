@@ -52,10 +52,11 @@ utf8_next(const char **s)
 		cp = p[0] & 0x07;
 		len = 4;
 	}
-	for (int i = 1; i < len; i++) {
+	int i = 1;
+	for (; i < len && (p[i] & 0xc0) == 0x80; i++) {
 		cp = (cp << 6) | (p[i] & 0x3f);
 	}
-	*s += len;
+	*s += i;
 	return cp;
 }
 
@@ -82,6 +83,35 @@ utf8_encode(uint32_t cp, char *out)
 	return 4;
 }
 
+bool
+utf8_is_valid(const char *s)
+{
+	while (*s) {
+		const char *c = s;
+		char utf8[4];
+		int len = utf8_encode(utf8_next(&s), utf8);
+		if (s - c != len || memcmp(c, utf8, len)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+int
+utf8_offsets(const char *s, int *offsets, int max)
+{
+	int len = 0;
+	const char *p = s;
+	for (; *p; utf8_next(&p)) {
+		if (len == max) {
+			return -1;
+		}
+		offsets[len++] = p - s;
+	}
+	offsets[len] = p - s;
+	return len;
+}
+
 void
 str_append(char *dst, size_t size, const char *src)
 {
@@ -97,6 +127,19 @@ append_cp(char *dst, size_t size, uint32_t cp)
 	char buf[5];
 	buf[utf8_encode(cp, buf)] = '\0';
 	str_append(dst, size, buf);
+}
+
+void
+to_hiragana(char *dst, size_t size, const char *src)
+{
+	dst[0] = '\0';
+	while (*src) {
+		uint32_t cp = utf8_next(&src);
+		if (cp >= HIRAGANA_FIRST + KATAKANA_OFFSET && cp <= HIRAGANA_LAST + KATAKANA_OFFSET) {
+			cp -= KATAKANA_OFFSET;
+		}
+		append_cp(dst, size, cp);
+	}
 }
 
 void

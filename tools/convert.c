@@ -1,7 +1,11 @@
 /*
  * Types each line of stdin as romaji into the engine, prints the suggestions,
- * converts it, and prints the segments with their candidates. For testing the engine. The user
- * dictionary is loaded, so set XDG_CONFIG_HOME for reproducible results.
+ * converts it, and prints the segments with their candidates. For testing the
+ * engine. The user dictionary is loaded, so set XDG_CONFIG_HOME for
+ * reproducible results.
+ *
+ * A line may be "text<TAB>romaji" to type after the text, or "text<TAB>" to
+ * reconvert the text.
  *
  * Usage: convert < input
  */
@@ -34,18 +38,33 @@ main(void)
 		if (line[0] == '\0') {
 			continue;
 		}
-		for (const char *p = line; *p; p++) {
-			engine_key(engine, *p, 0);
+		printf("%s\n", line);
+		char *tab = strchr(line, '\t');
+		const char *romaji = tab ? tab + 1 : line;
+		const char *text = tab ? line : "";
+		if (tab) {
+			*tab = '\0';
 		}
-		printf("%s\n  suggestions:", line);
-		for (int i = 0; i < engine->num_suggestions; i++) {
-			printf(" %s", engine->suggestions[i].surface);
+		size_t len = strlen(text);
+		if (romaji[0] == '\0') {
+			engine_set_surrounding_text(engine, text, len, 0);
+			engine_key(engine, XKB_KEY_Henkan, 0);
+		} else {
+			engine_set_surrounding_text(engine, text, len, len);
+			for (const char *p = romaji; *p; p++) {
+				engine_key(engine, *p, 0);
+			}
+			printf("  suggestions:");
+			for (int i = 0; i < engine->num_suggestions; i++) {
+				printf(" %s", engine->suggestions[i].surface);
+			}
+			printf("\n");
+			engine_key(engine, XKB_KEY_space, 0);
 		}
-		engine_key(engine, XKB_KEY_space, 0);
 
 		struct preedit preedit;
 		engine_preedit(engine, &preedit);
-		printf("\n  conversion: %s\n", preedit.text);
+		printf("  conversion: %s\n", preedit.text);
 		for (int i = 0; i < engine->num_segs; i++) {
 			const struct segment *seg = &engine->segs[i];
 			printf("  [%d]", i);

@@ -16,7 +16,10 @@ enum input_mode {
 	MODE_ALPHANUMERIC,  /* halfwidth */
 };
 
-/* A character of the composition and the keys typed to produce it */
+/*
+ * A character of the composition and the keys typed to produce it, or the
+ * character itself if it is not typed
+ */
 struct chunk {
 	char kana[8];  /* hiragana in any kana mode, or a halfwidth character if typed as Latin */
 	char text[8];  /* kana as displayed, e.g. "ｶﾞ" for "が" */
@@ -43,6 +46,8 @@ bool composer_is_empty(const struct composer *c);
 /* Changes the mode for characters typed from now on, ending temporary Latin input */
 void composer_set_mode(struct composer *c, enum input_mode mode);
 void composer_input(struct composer *c, char ch);
+/* Replaces the composition with a reading that is not typed, displayed as is in any mode */
+void composer_set_reading(struct composer *c, const char *reading);
 /* Resolves the pending romaji, e.g. "n" into "ん" */
 void composer_flush(struct composer *c);
 /* Same, but discards romaji that is not a kana yet, e.g. "k" */

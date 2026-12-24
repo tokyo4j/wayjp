@@ -2,8 +2,8 @@
 #define WAYJP_CONVERTER_H
 
 #include "dict.h"
+#include "lattice.h"
 
-#define READING_MAX 64  /* in characters */
 #define CANDIDATES_MAX 1024
 #define CANDIDATE_POOL_SIZE 32768
 /* Room convert() leaves for candidates added by the caller */

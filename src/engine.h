@@ -11,6 +11,8 @@
 #include "suggestion.h"
 
 #define CANDIDATES_PER_PAGE 9
+/* Length of the text before the cursor used as context, in characters */
+#define CONTEXT_MAX 16
 
 enum engine_modifier {
 	ENGINE_SHIFT = 1 << 0,
@@ -27,6 +29,13 @@ struct engine {
 	struct history *commits;
 	bool enabled;
 	bool sensitive;  /* set by the caller to not record the history */
+	/* The end of the text before the cursor, and the right POS id of its last word */
+	char context[CONTEXT_MAX * 4 + 1];
+	uint16_t context_rid;
+	/* Text selected in the application, or empty if none or too long to reconvert */
+	char selection[READING_MAX * 4 + 1];
+	/* Text that the composition is reconverted from, or empty if it is typed */
+	char original[READING_MAX * 4 + 1];
 	struct composer composer;
 	/* Converting while num_segs > 0 */
 	struct segment segs[READING_MAX];
@@ -54,6 +63,12 @@ void engine_init(struct engine *e, const struct dict *dict, struct history *pick
 	struct history *commits);
 /* Discards the composition */
 void engine_reset(struct engine *e);
+/*
+ * Sets the text in the application without the preedit. The text between the
+ * cursor and the anchor (in bytes) is selected.
+ */
+void engine_set_surrounding_text(struct engine *e, const char *text,
+	size_t cursor, size_t anchor);
 /*
  * Handles a press of a key other than modifiers.
  * Returns false if the key should be passed to the application. Text to

@@ -74,7 +74,8 @@ add_candidate(struct candidate_list *list, struct candidate candidate)
 /* Adds the words with the reading of a node if the composition may become it. */
 static void
 add_words(struct candidate_list *list, const struct dict *dict, const struct dict_table *table,
-		const struct composer *composer, const char *typed, uint32_t reading_node)
+		const struct composer *composer, const char *typed, uint16_t prev_rid,
+		uint32_t reading_node)
 {
 	struct range tokens = bit_vector_group(&table->token_groups, reading_node);
 	if (tokens.begin == tokens.end) {
@@ -94,7 +95,7 @@ add_words(struct candidate_list *list, const struct dict *dict, const struct dic
 			.reading = reading_node,
 			.surface = entry.surface,
 			.cost = entry.cost - bonus
-				+ dict_connection_cost(dict, BOS_EOS_ID, entry.lid)
+				+ dict_connection_cost(dict, prev_rid, entry.lid)
 				+ dict_connection_cost(dict, entry.rid, BOS_EOS_ID),
 		});
 	}
@@ -104,18 +105,20 @@ add_words(struct candidate_list *list, const struct dict *dict, const struct dic
 static void
 add_words_by_prefix(struct candidate_list *list, const struct dict *dict,
 		const struct dict_table *table, const struct composer *composer,
-		const char *typed, uint32_t reading_node)
+		const char *typed, uint16_t prev_rid,
+		uint32_t reading_node)
 {
-	add_words(list, dict, table, composer, typed, reading_node);
+	add_words(list, dict, table, composer, typed, prev_rid, reading_node);
 	struct range children = trie_children(&table->readings, reading_node);
 	for (uint32_t child = children.begin; child < children.end; child++) {
-		add_words_by_prefix(list, dict, table, composer, typed, child);
+		add_words_by_prefix(list, dict, table, composer, typed, prev_rid, child);
 	}
 }
 
 int
 suggest(const struct dict *dict, const struct history *history,
-		const struct composer *composer, const struct suggestion *conversion,
+		const struct composer *composer, uint16_t prev_rid,
+		const struct suggestion *conversion,
 		struct suggestion suggestions[SUGGESTIONS_MAX])
 {
 	char typed[sizeof(composer->chunks)];
@@ -142,7 +145,7 @@ suggest(const struct dict *dict, const struct history *history,
 			const struct dict_table *table = &dict->tables[t];
 			uint32_t node = trie_find(&table->readings, typed, strlen(typed));
 			if (node != TRIE_ROOT) {
-				add_words_by_prefix(&list, dict, table, composer, typed, node);
+				add_words_by_prefix(&list, dict, table, composer, typed, prev_rid, node);
 			}
 		}
 	}

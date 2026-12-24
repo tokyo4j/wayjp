@@ -45,8 +45,9 @@ Conversion:
 - [x] Collocation rules for ranking. mozc's public data only has 40 phrases,
       so they rarely apply.
 - [x] N-best paths for candidates
-- [ ] Reconversion of the selected text, using `handle_surrounding_text()`
-- [ ] Use the text before the cursor as context for conversion
+- [x] Reconversion of the selected text, using `handle_surrounding_text()`
+  - Henkan before typing converts the selection, and canceling restores it.
+- [x] Use the text before the cursor as context for conversion
 
 UI:
 
