@@ -35,6 +35,9 @@
 #define PROMOTED_SYMBOLS 6
 #define PROMOTED_EMOJI 3
 
+/* Number of the top candidates of each segment searched for collocations */
+#define COLLOCATION_CANDIDATES 12
+
 enum node_type {
 	NODE_WORD,
 	NODE_NUMBER,   /* number read in kana, whose surface is generated */
@@ -605,6 +608,42 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 	free(lattice.nodes);
 }
 
+/* Whether left followed by right starts with a collocation that ends inside right */
+static bool
+is_collocation(const struct dict_table *collocations, const char *left, const char *right)
+{
+	char text[2048] = "";
+	str_append(text, sizeof(text), left);
+	str_append(text, sizeof(text), right);
+	const char *end = text + strlen(left);
+	while (*end) {
+		utf8_next(&end);
+		struct range r = dict_find(collocations, text, end - text);
+		if (r.begin < r.end) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Moves the candidates of adjacent segments that make up a collocation to the top. */
+static bool
+promote_collocation(const struct dict *dict, struct segment *left, struct segment *right)
+{
+	for (int i = 0; i < left->num_candidates && i < COLLOCATION_CANDIDATES; i++) {
+		for (int j = 0; j < right->num_candidates && j < COLLOCATION_CANDIDATES; j++) {
+			const char *left_text = segment_candidate(left, i);
+			const char *right_text = segment_candidate(right, j);
+			if (is_collocation(&dict->tables[DICT_COLLOCATION], left_text, right_text)) {
+				segment_promote_candidate(left, left_text);
+				segment_promote_candidate(right, right_text);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 int
 convert(const struct dict *dict, const char *reading, int begin, uint16_t prev_rid,
 		struct segment *segs, int num_fixed)
@@ -659,6 +698,12 @@ convert(const struct dict *dict, const char *reading, int begin, uint16_t prev_r
 			path + first, last - first,
 			first > 0 ? path[first - 1].rid : prev_rid,
 			last < path_len ? path[last].lid : BOS_EOS_ID);
+	}
+	for (int i = 0; i + 1 < num_segs; i++) {
+		if (promote_collocation(dict, &segs[i], &segs[i + 1])) {
+			/* Keep the promoted candidates of the right one */
+			i++;
+		}
 	}
 	return num_segs;
 }

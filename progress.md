@@ -37,7 +37,8 @@ Conversion:
 
 - [x] Date and time candidates, e.g. for `kyou` and `ima`
 - [ ] Persistent katakana and alphanumeric modes
-- [ ] Collocation rules for ranking
+- [x] Collocation rules for ranking. mozc's public data only has 40 phrases,
+      so they rarely apply.
 - [x] N-best paths for candidates
 - [ ] Reconversion of the selected text, using `handle_surrounding_text()`
 - [ ] Use the text before the cursor as context for conversion

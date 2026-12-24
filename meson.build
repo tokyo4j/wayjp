@@ -71,6 +71,7 @@ dict_inputs = [
   'data/mozc/symbol.tsv',
   'data/mozc/emoji_data.tsv',
   'data/mozc/single_kanji.tsv',
+  'data/mozc/collocation.txt',
 ]
 foreach i : range(10)
   dict_inputs += 'data/mozc/dictionary0@0@.txt'.format(i)

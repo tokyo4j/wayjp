@@ -2,7 +2,8 @@
  * Compiles mozc's dictionary data into the binary format described in
  * src/dict.h.
  *
- * Usage: mkdict OUTPUT ID_DEF SEGMENTER_DEF CONNECTION SYMBOL EMOJI SINGLE_KANJI DICTIONARY...
+ * Usage: mkdict OUTPUT ID_DEF SEGMENTER_DEF CONNECTION SYMBOL EMOJI SINGLE_KANJI
+ *               COLLOCATION DICTIONARY...
  */
 #include <assert.h>
 #include <regex.h>
@@ -399,6 +400,17 @@ read_single_kanji(const char *path, struct word_list *list)
 	}
 }
 
+/* Reads lines of phrases. */
+static void
+read_collocations(const char *path, struct word_list *list)
+{
+	char *text = read_file(path);
+	char *line;
+	while ((line = next_line(&text))) {
+		add_word(list, (struct dict_word){.reading = line, .surface = line});
+	}
+}
+
 /* The functions below write what those in src/dict.c load. */
 static void
 write_array(FILE *out, const void *array, size_t size)
@@ -437,9 +449,9 @@ write_table(FILE *out, const struct dict_table *table, uint32_t num_tokens)
 int
 main(int argc, char **argv)
 {
-	if (argc < 9) {
+	if (argc < 10) {
 		fprintf(stderr, "usage: %s OUTPUT ID_DEF SEGMENTER_DEF CONNECTION "
-			"SYMBOL EMOJI SINGLE_KANJI DICTIONARY...\n", argv[0]);
+			"SYMBOL EMOJI SINGLE_KANJI COLLOCATION DICTIONARY...\n", argv[0]);
 		return 1;
 	}
 
@@ -460,7 +472,8 @@ main(int argc, char **argv)
 	read_single_kanji(argv[7], &lists[DICT_SINGLE_KANJI]);
 	read_symbols(argv[5], &lists[DICT_SYMBOL], &lists[DICT_SINGLE_KANJI]);
 	read_emoji(argv[6], &lists[DICT_EMOJI]);
-	for (int i = 8; i < argc; i++) {
+	read_collocations(argv[8], &lists[DICT_COLLOCATION]);
+	for (int i = 9; i < argc; i++) {
 		read_words(argv[i], &lists[DICT_SYSTEM]);
 	}
 

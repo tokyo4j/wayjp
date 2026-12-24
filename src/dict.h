@@ -25,6 +25,11 @@ enum dict_table_type {
 	DICT_SYMBOL = DICT_NUM_WORD_TABLES,
 	DICT_EMOJI,
 	DICT_SINGLE_KANJI,  /* and rare symbols */
+	/*
+	 * Phrases preferred over other conversions with the same reading. Both
+	 * their readings and surfaces are the phrases, e.g. "機械が止まる".
+	 */
+	DICT_COLLOCATION,
 	DICT_NUM_TABLES,
 };
 
