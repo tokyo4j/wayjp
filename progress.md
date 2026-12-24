@@ -7,13 +7,14 @@ Planned features, in order. See `refs/mozc` for how mozc implements them.
   - Convert numbers as a whole: `nijuusan` should offer `二十三` and `23`.
   - Take the number into account when converting counters: `123en` should
     become `１２３円`.
-- [ ] **2. Password field handling**
-  - Use the purpose and hint given to `handle_content_type()`, which is empty
-    now.
-  - Must be done before history, or passwords could be recorded.
-- [ ] **3. History**
-  - Save `reading → surface` choices in a simple file, and move previous picks
-    to the top of the candidates.
+- [x] **2. Password field handling**
+  - Pass keys through in password fields, and do not record history in fields
+    with sensitive data.
+- [x] **3. History**
+  - Save `reading → surface` choices in `~/.local/state/wayjp/history.tsv`, and
+    move previous picks to the top of the candidates.
+  - Choices are per segment including particles, so picking `橋を` does not
+    affect `はしが`.
 - [ ] **4. User dictionary**
   - A plain TSV file whose words are added to the lattice in `viterbi()`.
 - [ ] **5. Symbols, emoji and single kanji**

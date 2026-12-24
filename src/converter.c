@@ -216,6 +216,20 @@ segment_add_candidate(struct segment *seg, const char *text)
 	add_candidate(seg, text, "");
 }
 
+void
+segment_promote_candidate(struct segment *seg, const char *text)
+{
+	for (int i = 0; i < seg->num_candidates; i++) {
+		if (!strcmp(segment_candidate(seg, i), text)) {
+			int offset = seg->candidate_offsets[i];
+			memmove(&seg->candidate_offsets[1], &seg->candidate_offsets[0],
+				i * sizeof(seg->candidate_offsets[0]));
+			seg->candidate_offsets[0] = offset;
+			return;
+		}
+	}
+}
+
 const char *
 segment_candidate(const struct segment *seg, int index)
 {

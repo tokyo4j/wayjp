@@ -34,6 +34,9 @@ int convert(const struct dict *dict, const char *reading, int begin, uint16_t pr
 /* Adds a candidate unless it is a duplicate or the segment is full. */
 void segment_add_candidate(struct segment *seg, const char *text);
 
+/* Moves the candidate to the top if the segment has it. */
+void segment_promote_candidate(struct segment *seg, const char *text);
+
 const char *segment_candidate(const struct segment *seg, int index);
 
 #endif

@@ -10,6 +10,7 @@
 #include <xkbcommon/xkbcommon.h>
 #include "dict.h"
 #include "engine.h"
+#include "history.h"
 #include "input-method-unstable-v1-client-protocol.h"
 #include "popup.h"
 #include "text-input-unstable-v1-client-protocol.h"
@@ -33,6 +34,7 @@ struct wayjp {
 	/* Valid while activated */
 	struct zwp_input_method_context_v1 *context;
 	uint32_t serial;  /* from commit_state */
+	bool password;  /* in a password field, where the engine is bypassed */
 	struct wl_keyboard *keyboard;
 
 	struct xkb_context *xkb_context;
@@ -123,7 +125,7 @@ process_key(struct wayjp *wayjp, uint32_t key)
 {
 	struct engine *engine = wayjp->engine;
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(wayjp->xkb_state, key + 8);
-	if (is_modifier(sym)) {
+	if (wayjp->password || is_modifier(sym)) {
 		return false;
 	}
 
@@ -266,6 +268,14 @@ static void
 handle_content_type(void *data, struct zwp_input_method_context_v1 *context,
 		uint32_t hint, uint32_t purpose)
 {
+	struct wayjp *wayjp = data;
+	wayjp->password = (hint & ZWP_TEXT_INPUT_V1_CONTENT_HINT_HIDDEN_TEXT)
+		|| purpose == ZWP_TEXT_INPUT_V1_CONTENT_PURPOSE_PASSWORD;
+	wayjp->engine->sensitive = hint & ZWP_TEXT_INPUT_V1_CONTENT_HINT_SENSITIVE_DATA;
+	if (wayjp->password) {
+		engine_reset(wayjp->engine);
+		popup_hide(&wayjp->popup);
+	}
 }
 
 static void
@@ -321,6 +331,8 @@ handle_activate(void *data, struct zwp_input_method_v1 *input_method,
 	deactivate(wayjp);
 	wayjp->context = context;
 	wayjp->serial = 0;
+	wayjp->password = false;
+	wayjp->engine->sensitive = false;
 	zwp_input_method_context_v1_add_listener(context, &context_listener, wayjp);
 	wayjp->keyboard = zwp_input_method_context_v1_grab_keyboard(context);
 	wl_keyboard_add_listener(wayjp->keyboard, &keyboard_listener, wayjp);
@@ -416,6 +428,11 @@ main(void)
 {
 	struct dict dict;
 	dict_init(&dict);
+	struct history history;
+	if (!history_init(&history)) {
+		perror("failed to open the history");
+		return 1;
+	}
 
 	struct wayjp wayjp = {0};
 	wayjp.display = wl_display_connect(NULL);
@@ -432,7 +449,7 @@ main(void)
 	}
 
 	wayjp.engine = malloc(sizeof(*wayjp.engine));
-	engine_init(wayjp.engine, &dict);
+	engine_init(wayjp.engine, &dict, &history);
 	wayjp.xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	wayjp.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	wayjp.mode_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);

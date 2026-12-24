@@ -82,6 +82,7 @@ engine_src = [dict_data, files(
   'src/converter.c',
   'src/dict.c',
   'src/engine.c',
+  'src/history.c',
   'src/kana.c',
   'src/number.c',
   'src/romaji_table.c',

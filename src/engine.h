@@ -7,6 +7,7 @@
 #include "composer.h"
 #include "converter.h"
 #include "dict.h"
+#include "history.h"
 
 #define TEXT_MAX 4096
 #define CANDIDATES_PER_PAGE 9
@@ -20,7 +21,9 @@ enum engine_modifier {
 /* Input method state machine independent of Wayland */
 struct engine {
 	const struct dict *dict;
+	struct history *history;
 	bool enabled;
+	bool sensitive;  /* set by the caller to not record the history */
 	struct composer composer;
 	/* Converting while num_segs > 0 */
 	struct segment segs[READING_MAX];
@@ -38,7 +41,7 @@ struct preedit {
 	int focus_begin, focus_end;
 };
 
-void engine_init(struct engine *e, const struct dict *dict);
+void engine_init(struct engine *e, const struct dict *dict, struct history *history);
 /* Discards the composition */
 void engine_reset(struct engine *e);
 /*

@@ -188,10 +188,11 @@ static const struct binding bindings[] = {
 #undef A
 
 void
-engine_init(struct engine *e, const struct dict *dict)
+engine_init(struct engine *e, const struct dict *dict, struct history *history)
 {
 	memset(e, 0, sizeof(*e));
 	e->dict = dict;
+	e->history = history;
 }
 
 void
@@ -262,6 +263,10 @@ convert_from(struct engine *e, int index, int num_fixed)
 				segment_add_candidate(&e->segs[i], text);
 			}
 		}
+		char seg_reading[TEXT_MAX];
+		composer_kana(&e->composer, e->segs[i].begin, e->segs[i].end,
+			seg_reading, sizeof(seg_reading));
+		history_promote(e->history, seg_reading, &e->segs[i]);
 	}
 	e->show_candidates = false;
 }
@@ -296,13 +301,25 @@ select_transliteration(struct engine *e, enum command type)
 	e->show_candidates = false;
 }
 
+/* Commits the selected candidate, recording it if it was not the top one */
+static void
+commit_segment(struct engine *e, const struct segment *seg)
+{
+	const char *surface = segment_candidate(seg, seg->selected);
+	str_append(e->commit, sizeof(e->commit), surface);
+	if (seg->selected != 0 && !e->sensitive) {
+		char reading[TEXT_MAX];
+		composer_kana(&e->composer, seg->begin, seg->end, reading, sizeof(reading));
+		history_add(e->history, reading, surface);
+	}
+}
+
 static void
 commit_all(struct engine *e)
 {
 	if (e->num_segs > 0) {
 		for (int i = 0; i < e->num_segs; i++) {
-			const struct segment *seg = &e->segs[i];
-			str_append(e->commit, sizeof(e->commit), segment_candidate(seg, seg->selected));
+			commit_segment(e, &e->segs[i]);
 		}
 	} else {
 		char text[TEXT_MAX];
@@ -316,9 +333,8 @@ commit_all(struct engine *e)
 static void
 commit_first_segment(struct engine *e)
 {
-	const struct segment *first = &e->segs[0];
-	int len = first->end;
-	str_append(e->commit, sizeof(e->commit), segment_candidate(first, first->selected));
+	int len = e->segs[0].end;
+	commit_segment(e, &e->segs[0]);
 	composer_remove_head(&e->composer, len);
 	e->num_segs--;
 	memmove(&e->segs[0], &e->segs[1], e->num_segs * sizeof(e->segs[0]));
