@@ -45,6 +45,8 @@ protocol_src = []
 foreach xml : [
   'unstable/input-method/input-method-unstable-v1.xml',
   'unstable/text-input/text-input-unstable-v1.xml',
+  'stable/viewporter/viewporter.xml',
+  'staging/fractional-scale/fractional-scale-v1.xml',
 ]
   name = xml.split('/')[-1].replace('.xml', '')
   protocol_src += custom_target(name + '-client-header',

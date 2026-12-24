@@ -10,12 +10,14 @@
 #include <xkbcommon/xkbcommon.h>
 #include "dict.h"
 #include "engine.h"
+#include "fractional-scale-v1-client-protocol.h"
 #include "history.h"
 #include "input-method-unstable-v1-client-protocol.h"
 #include "popup.h"
 #include "text-input-unstable-v1-client-protocol.h"
 #include "tray.h"
 #include "user_dict.h"
+#include "viewporter-client-protocol.h"
 
 #define KEY_COUNT 0x300  /* KEY_CNT in linux/input-event-codes.h */
 /*
@@ -32,6 +34,8 @@ struct wayjp {
 	struct wl_shm *shm;
 	struct zwp_input_method_v1 *input_method;
 	struct zwp_input_panel_v1 *input_panel;
+	struct wp_viewporter *viewporter;
+	struct wp_fractional_scale_manager_v1 *scale_manager;
 
 	/* Valid while activated */
 	struct zwp_input_method_context_v1 *context;
@@ -395,6 +399,11 @@ handle_global(void *data, struct wl_registry *registry, uint32_t name,
 	} else if (!strcmp(interface, zwp_input_panel_v1_interface.name)) {
 		wayjp->input_panel = wl_registry_bind(registry, name,
 			&zwp_input_panel_v1_interface, 1);
+	} else if (!strcmp(interface, wp_viewporter_interface.name)) {
+		wayjp->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
+	} else if (!strcmp(interface, wp_fractional_scale_manager_v1_interface.name)) {
+		wayjp->scale_manager = wl_registry_bind(registry, name,
+			&wp_fractional_scale_manager_v1_interface, 1);
 	}
 }
 
@@ -480,6 +489,10 @@ main(void)
 		fprintf(stderr, "the compositor does not support input-method-unstable-v1\n");
 		return 1;
 	}
+	if (!wayjp.viewporter || !wayjp.scale_manager) {
+		fprintf(stderr, "the compositor does not support viewporter or fractional-scale-v1\n");
+		return 1;
+	}
 
 	wayjp.engine = malloc(sizeof(*wayjp.engine));
 	engine_init(wayjp.engine, &dict, &picks, &commits);
@@ -488,7 +501,8 @@ main(void)
 	wayjp.mode_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	wayjp.repeat_rate = DEFAULT_REPEAT_RATE;
 	wayjp.repeat_delay = DEFAULT_REPEAT_DELAY;
-	popup_init(&wayjp.popup, wayjp.compositor, wayjp.shm, wayjp.input_panel);
+	popup_init(&wayjp.popup, wayjp.compositor, wayjp.shm, wayjp.input_panel,
+		wayjp.viewporter, wayjp.scale_manager);
 	tray_init(&wayjp.tray, engine_mode_label(wayjp.engine), handle_tray_click, &wayjp);
 	zwp_input_method_v1_add_listener(wayjp.input_method, &input_method_listener, &wayjp);
 
