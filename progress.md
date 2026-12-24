@@ -38,8 +38,7 @@ Conversion:
 - [x] Date and time candidates, e.g. for `kyou` and `ima`
 - [ ] Persistent katakana and alphanumeric modes
 - [ ] Collocation rules for ranking
-- [ ] N-best paths for candidates. Currently they only replace the first word
-      of a segment or the whole segment.
+- [x] N-best paths for candidates
 - [ ] Reconversion of the selected text, using `handle_surrounding_text()`
 - [ ] Use the text before the cursor as context for conversion
 
