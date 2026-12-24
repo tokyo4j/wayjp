@@ -15,7 +15,6 @@
 #define UNKNOWN_COST 12000
 /* Word cost of a generated number, which competes with words like "三重苦" */
 #define NUMBER_COST 5000
-#define BOS_EOS_ID 0
 /* Symbols and emoji are offered after these numbers of candidates */
 #define SYMBOL_POSITION 3
 #define EMOJI_POSITION 6
@@ -406,6 +405,11 @@ fill_candidates(struct segment *seg, const struct dict *dict, const char *readin
 {
 	seg->lid = nodes[0].lid;
 	seg->rid = nodes[num_nodes - 1].rid;
+	seg->cost = 0;
+	for (int i = 0; i < num_nodes; i++) {
+		uint16_t rid = i > 0 ? nodes[i - 1].rid : prev_rid;
+		seg->cost += dict_connection_cost(dict, rid, nodes[i].lid) + nodes[i].cost;
+	}
 	seg->selected = 0;
 	seg->num_candidates = 0;
 	seg->pool_used = 0;

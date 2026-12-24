@@ -21,9 +21,13 @@ Planned features, in order. See `refs/mozc` for how mozc implements them.
 - [x] **5. Symbols, emoji and single kanji**
   - Compile mozc's tables into the dictionary with `mkdict`, so that e.g.
     `yajirusi` offers `→`.
-- [ ] **6. Suggestions**
+- [x] **6. Suggestions**
   - Show candidates while typing, using prefix search over the dictionary and
-    history.
+    history, and the conversion of what is typed so far.
+  - Suggest all conversions committed before, including whole phrases. They are
+    saved in `commits.tsv`, apart from `history.tsv`, so that they do not
+    reorder candidates.
+  - Tab or Down selects from them, and Shift+Enter commits the first one.
 
 ## Later
 

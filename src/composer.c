@@ -104,6 +104,15 @@ composer_flush(struct composer *c)
 	}
 }
 
+void
+composer_flush_kana(struct composer *c)
+{
+	if (!find_rule(c->pending)) {
+		c->pending[0] = '\0';
+	}
+	composer_flush(c);
+}
+
 static bool
 is_upper(char ch)
 {
@@ -202,6 +211,30 @@ composer_remove_head(struct composer *c, int len)
 	memmove(&c->chunks[0], &c->chunks[len], (c->len - len) * sizeof(c->chunks[0]));
 	c->len -= len;
 	c->cursor = c->len;
+}
+
+bool
+composer_may_become(const struct composer *c, const char *reading)
+{
+	for (int i = 0; i < c->len; i++) {
+		size_t len = strlen(c->chunks[i].kana);
+		if (strncmp(reading, c->chunks[i].kana, len)) {
+			return false;
+		}
+		reading += len;
+	}
+	size_t pending_len = strlen(c->pending);
+	if (pending_len == 0) {
+		return true;
+	}
+	for (int i = 0; i < romaji_table_len; i++) {
+		const struct romaji_rule *rule = &romaji_table[i];
+		if (!strncmp(rule->input, c->pending, pending_len)
+				&& !strncmp(reading, rule->output, strlen(rule->output))) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void

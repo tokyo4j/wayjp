@@ -1,6 +1,6 @@
 /*
- * Types each line of stdin as romaji into the engine, converts it, and
- * prints the segments with their candidates. For testing the engine. The user
+ * Types each line of stdin as romaji into the engine, prints the suggestions,
+ * converts it, and prints the segments with their candidates. For testing the engine. The user
  * dictionary is loaded, so set XDG_CONFIG_HOME for reproducible results.
  *
  * Usage: convert < input
@@ -25,7 +25,7 @@ main(void)
 	/* Left empty, since nothing is committed */
 	struct history history = {0};
 	struct engine *engine = malloc(sizeof(*engine));
-	engine_init(engine, &dict, &history);
+	engine_init(engine, &dict, &history, &history);
 	engine->enabled = true;
 
 	char line[1024];
@@ -37,11 +37,15 @@ main(void)
 		for (const char *p = line; *p; p++) {
 			engine_key(engine, *p, 0);
 		}
+		printf("%s\n  suggestions:", line);
+		for (int i = 0; i < engine->num_suggestions; i++) {
+			printf(" %s", engine->suggestions[i].surface);
+		}
 		engine_key(engine, XKB_KEY_space, 0);
 
 		struct preedit preedit;
 		engine_preedit(engine, &preedit);
-		printf("%s -> %s\n", line, preedit.text);
+		printf("\n  conversion: %s\n", preedit.text);
 		for (int i = 0; i < engine->num_segs; i++) {
 			const struct segment *seg = &engine->segs[i];
 			printf("  [%d]", i);

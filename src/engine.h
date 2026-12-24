@@ -8,6 +8,7 @@
 #include "converter.h"
 #include "dict.h"
 #include "history.h"
+#include "suggestion.h"
 
 #define TEXT_MAX 4096
 #define CANDIDATES_PER_PAGE 9
@@ -21,7 +22,10 @@ enum engine_modifier {
 /* Input method state machine independent of Wayland */
 struct engine {
 	const struct dict *dict;
-	struct history *history;
+	/* Conversion candidates picked over the top one, which are at the top the next time */
+	struct history *picks;
+	/* All conversions and suggestions committed, which are suggested */
+	struct history *commits;
 	bool enabled;
 	bool sensitive;  /* set by the caller to not record the history */
 	struct composer composer;
@@ -30,6 +34,15 @@ struct engine {
 	int num_segs;
 	int focus;
 	bool show_candidates;
+	/*
+	 * Words suggested for the composition. If any, they are also the
+	 * candidates of segs[0], which is converted once one of them is selected.
+	 */
+	struct suggestion suggestions[SUGGESTIONS_MAX];
+	int num_suggestions;
+	/* The composition converted on every key to be one of the suggestions */
+	char live_reading[TEXT_MAX];
+	char live_surface[TEXT_MAX];
 	/* Text to commit, consumed by the caller */
 	char commit[TEXT_MAX];
 };
@@ -41,7 +54,8 @@ struct preedit {
 	int focus_begin, focus_end;
 };
 
-void engine_init(struct engine *e, const struct dict *dict, struct history *history);
+void engine_init(struct engine *e, const struct dict *dict, struct history *picks,
+	struct history *commits);
 /* Discards the composition */
 void engine_reset(struct engine *e);
 /*

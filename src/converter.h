@@ -15,7 +15,9 @@ struct segment {
 	int begin, end;  /* character offsets into the reading */
 	/* POS ids at both ends of the best path, used as context by neighbors */
 	uint16_t lid, rid;
-	int selected;
+	/* Cost of the best path, including the connection from the previous segment */
+	int cost;
+	int selected;  /* or -1 if none, for suggestions not selected yet */
 	int num_candidates;
 	int candidate_offsets[CANDIDATES_MAX];  /* into pool */
 	int pool_used;

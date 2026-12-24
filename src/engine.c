@@ -9,6 +9,7 @@ enum state {
 	STATE_OFF,
 	STATE_PRECOMPOSITION,  /* enabled with empty composition */
 	STATE_COMPOSITION,
+	STATE_SUGGESTION,  /* composition with suggestions, which inherits its bindings */
 	STATE_CONVERSION,
 };
 
@@ -31,6 +32,8 @@ enum command {
 	CMD_CONVERT,
 	CMD_CONVERT_NEXT,
 	CMD_CONVERT_PREV,
+	CMD_SELECT_SUGGESTION,
+	CMD_COMMIT_FIRST_SUGGESTION,
 	CMD_NEXT_PAGE,
 	CMD_PREV_PAGE,
 	CMD_FOCUS_LEFT,
@@ -124,6 +127,10 @@ static const struct binding bindings[] = {
 	{STATE_COMPOSITION, 0, XKB_KEY_F10, CMD_TO_HALF_ALPHANUMERIC},
 	{STATE_COMPOSITION, C, XKB_KEY_t, CMD_TO_HALF_ALPHANUMERIC},
 
+	{STATE_SUGGESTION, 0, XKB_KEY_Tab, CMD_SELECT_SUGGESTION},
+	{STATE_SUGGESTION, 0, XKB_KEY_Down, CMD_SELECT_SUGGESTION},
+	{STATE_SUGGESTION, S, XKB_KEY_Return, CMD_COMMIT_FIRST_SUGGESTION},
+
 	{STATE_CONVERSION, 0, XKB_KEY_Zenkaku_Hankaku, CMD_IME_OFF},
 	{STATE_CONVERSION, 0, XKB_KEY_Kanji, CMD_IME_OFF},
 	{STATE_CONVERSION, A, XKB_KEY_grave, CMD_IME_OFF},
@@ -144,6 +151,7 @@ static const struct binding bindings[] = {
 	{STATE_CONVERSION, C, XKB_KEY_n, CMD_COMMIT_FIRST_SEGMENT},
 	{STATE_CONVERSION, 0, XKB_KEY_space, CMD_CONVERT_NEXT},
 	{STATE_CONVERSION, 0, XKB_KEY_Henkan, CMD_CONVERT_NEXT},
+	{STATE_CONVERSION, 0, XKB_KEY_Tab, CMD_CONVERT_NEXT},
 	{STATE_CONVERSION, 0, XKB_KEY_Down, CMD_CONVERT_NEXT},
 	{STATE_CONVERSION, C, XKB_KEY_x, CMD_CONVERT_NEXT},
 	{STATE_CONVERSION, S, XKB_KEY_space, CMD_CONVERT_PREV},
@@ -188,11 +196,13 @@ static const struct binding bindings[] = {
 #undef A
 
 void
-engine_init(struct engine *e, const struct dict *dict, struct history *history)
+engine_init(struct engine *e, const struct dict *dict, struct history *picks,
+		struct history *commits)
 {
 	memset(e, 0, sizeof(*e));
 	e->dict = dict;
-	e->history = history;
+	e->picks = picks;
+	e->commits = commits;
 }
 
 void
@@ -200,6 +210,7 @@ engine_reset(struct engine *e)
 {
 	composer_clear(&e->composer);
 	e->num_segs = 0;
+	e->num_suggestions = 0;
 	e->focus = 0;
 	e->show_candidates = false;
 }
@@ -211,6 +222,8 @@ current_state(const struct engine *e)
 		return STATE_OFF;
 	} else if (e->num_segs > 0) {
 		return STATE_CONVERSION;
+	} else if (e->num_suggestions > 0) {
+		return STATE_SUGGESTION;
 	} else if (!composer_is_empty(&e->composer)) {
 		return STATE_COMPOSITION;
 	}
@@ -266,8 +279,9 @@ convert_from(struct engine *e, int index, int num_fixed)
 		char seg_reading[TEXT_MAX];
 		composer_kana(&e->composer, e->segs[i].begin, e->segs[i].end,
 			seg_reading, sizeof(seg_reading));
-		history_promote(e->history, seg_reading, &e->segs[i]);
+		history_promote(e->picks, seg_reading, &e->segs[i]);
 	}
+	e->num_suggestions = 0;
 	e->show_candidates = false;
 }
 
@@ -287,7 +301,7 @@ start_conversion(struct engine *e, bool whole)
 static void
 select_transliteration(struct engine *e, enum command type)
 {
-	if (e->num_segs == 0) {
+	if (e->num_segs == 0 || e->num_suggestions > 0) {
 		start_conversion(e, true);
 	}
 	struct segment *seg = &e->segs[e->focus];
@@ -301,23 +315,118 @@ select_transliteration(struct engine *e, enum command type)
 	e->show_candidates = false;
 }
 
-/* Commits the selected candidate, recording it if it was not the top one */
+/* Concatenates the selected candidates of all segments */
+static void
+converted_text(const struct engine *e, char *dst, size_t size)
+{
+	dst[0] = '\0';
+	for (int i = 0; i < e->num_segs; i++) {
+		str_append(dst, size, segment_candidate(&e->segs[i], e->segs[i].selected));
+	}
+}
+
+/*
+ * Converts the composition as CMD_CONVERT would, leaving the composition as is.
+ * It must have kana. The result is valid until the next call.
+ */
+static struct suggestion
+convert_live(struct engine *e)
+{
+	struct composer composer = e->composer;
+	composer_flush_kana(&e->composer);
+	composer_kana(&e->composer, 0, e->composer.len, e->live_reading, sizeof(e->live_reading));
+	convert_from(e, 0, 0);
+	e->composer = composer;
+
+	int cost = dict_connection_cost(e->dict, e->segs[e->num_segs - 1].rid, BOS_EOS_ID);
+	for (int i = 0; i < e->num_segs; i++) {
+		cost += e->segs[i].cost;
+	}
+	converted_text(e, e->live_surface, sizeof(e->live_surface));
+	e->num_segs = 0;
+	return (struct suggestion){e->live_reading, e->live_surface, cost};
+}
+
+/* Suggests words for the composition, with none of them selected */
+static void
+update_suggestions(struct engine *e)
+{
+	const struct composer *composer = &e->composer;
+	e->num_suggestions = 0;
+	/* Suggested words are only continuations of the composition */
+	if (composer_is_empty(composer) || composer->cursor != composer->len) {
+		return;
+	}
+	struct suggestion live;
+	bool has_kana = composer->len > 0;
+	if (has_kana) {
+		live = convert_live(e);
+	}
+	e->num_suggestions = suggest(e->dict, e->commits, composer,
+		has_kana ? &live : NULL, e->suggestions);
+	struct segment *seg = &e->segs[0];
+	seg->selected = -1;
+	seg->num_candidates = 0;
+	seg->pool_used = 0;
+	for (int i = 0; i < e->num_suggestions; i++) {
+		segment_add_candidate(seg, e->suggestions[i].surface);
+	}
+}
+
+/*
+ * Converts the composition into the first suggestion. The pending romaji is
+ * kept, so that typing can be continued after canceling.
+ */
+static void
+select_suggestion(struct engine *e)
+{
+	e->segs[0].begin = 0;
+	e->segs[0].end = e->composer.len;
+	e->segs[0].selected = 0;
+	e->num_segs = 1;
+	e->focus = 0;
+	e->show_candidates = true;
+}
+
 static void
 commit_segment(struct engine *e, const struct segment *seg)
 {
 	const char *surface = segment_candidate(seg, seg->selected);
 	str_append(e->commit, sizeof(e->commit), surface);
-	if (seg->selected != 0 && !e->sensitive) {
-		char reading[TEXT_MAX];
-		composer_kana(&e->composer, seg->begin, seg->end, reading, sizeof(reading));
-		history_add(e->history, reading, surface);
+	if (e->sensitive) {
+		return;
 	}
+	if (e->num_suggestions > 0) {
+		/* Not a pick, as it was chosen among words with different readings */
+		history_add(e->commits, e->suggestions[seg->selected].reading, surface);
+		return;
+	}
+	char reading[TEXT_MAX];
+	composer_kana(&e->composer, seg->begin, seg->end, reading, sizeof(reading));
+	history_add(e->commits, reading, surface);
+	if (seg->selected != 0) {
+		history_add(e->picks, reading, surface);
+	}
+}
+
+/* Records all segments together, to suggest the whole phrase */
+static void
+record_phrase(struct engine *e)
+{
+	char reading[TEXT_MAX], surface[TEXT_MAX];
+	composer_kana(&e->composer, 0, e->composer.len, reading, sizeof(reading));
+	converted_text(e, surface, sizeof(surface));
+	history_add(e->commits, reading, surface);
 }
 
 static void
 commit_all(struct engine *e)
 {
 	if (e->num_segs > 0) {
+		/* Before the segments, so that they are suggested above the phrase */
+		if (e->num_segs > 1 && !e->sensitive) {
+			record_phrase(e);
+		}
 		for (int i = 0; i < e->num_segs; i++) {
 			commit_segment(e, &e->segs[i]);
 		}
@@ -333,6 +442,10 @@ commit_all(struct engine *e)
 static void
 commit_first_segment(struct engine *e)
 {
+	if (e->num_segs == 1) {
+		commit_all(e);
+		return;
+	}
 	int len = e->segs[0].end;
 	commit_segment(e, &e->segs[0]);
 	composer_remove_head(&e->composer, len);
@@ -349,6 +462,9 @@ commit_first_segment(struct engine *e)
 static void
 resize_segment(struct engine *e, int delta)
 {
+	if (e->num_suggestions > 0) {
+		return;
+	}
 	struct segment *seg = &e->segs[e->focus];
 	int end = seg->end + delta;
 	if (end > seg->begin && end <= e->composer.len) {
@@ -432,7 +548,10 @@ run_command(struct engine *e, enum command command)
 	case CMD_CANCEL_CONVERSION:
 		e->num_segs = 0;
 		e->show_candidates = false;
-		composer_move_cursor(&e->composer, COMPOSER_MAX);
+		/* Suggestions are only for the cursor at the end */
+		if (e->num_suggestions == 0) {
+			composer_move_cursor(&e->composer, COMPOSER_MAX);
+		}
 		break;
 	case CMD_CONVERT:
 		start_conversion(e, false);
@@ -442,6 +561,13 @@ run_command(struct engine *e, enum command command)
 		break;
 	case CMD_CONVERT_PREV:
 		move_candidate(e, -1);
+		break;
+	case CMD_SELECT_SUGGESTION:
+		select_suggestion(e);
+		break;
+	case CMD_COMMIT_FIRST_SUGGESTION:
+		select_suggestion(e);
+		commit_all(e);
 		break;
 	case CMD_NEXT_PAGE:
 		move_page(e, 1);
@@ -489,16 +615,27 @@ select_by_number(struct engine *e, int number)
 	}
 }
 
-bool
-engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
+static enum command
+find_command(enum state state, xkb_keysym_t sym, uint32_t modifiers)
 {
-	enum state state = current_state(e);
 	for (size_t i = 0; i < sizeof(bindings) / sizeof(bindings[0]); i++) {
 		const struct binding *b = &bindings[i];
 		if (b->state == state && b->modifiers == modifiers && b->sym == sym) {
-			run_command(e, b->command);
-			return true;
+			return b->command;
 		}
+	}
+	return state == STATE_SUGGESTION
+		? find_command(STATE_COMPOSITION, sym, modifiers) : CMD_NONE;
+}
+
+static bool
+handle_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
+{
+	enum state state = current_state(e);
+	enum command command = find_command(state, sym, modifiers);
+	if (command != CMD_NONE) {
+		run_command(e, command);
+		return true;
 	}
 
 	if (state == STATE_OFF) {
@@ -522,6 +659,16 @@ engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
 	}
 	composer_input(&e->composer, sym);
 	return true;
+}
+
+bool
+engine_key(struct engine *e, xkb_keysym_t sym, uint32_t modifiers)
+{
+	bool handled = handle_key(e, sym, modifiers);
+	if (e->num_segs == 0) {
+		update_suggestions(e);
+	}
+	return handled;
 }
 
 void
@@ -548,5 +695,8 @@ engine_preedit(const struct engine *e, struct preedit *preedit)
 const struct segment *
 engine_candidates(const struct engine *e)
 {
+	if (e->num_segs == 0) {
+		return e->num_suggestions > 0 ? &e->segs[0] : NULL;
+	}
 	return e->show_candidates ? &e->segs[e->focus] : NULL;
 }

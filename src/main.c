@@ -433,8 +433,8 @@ main(void)
 		perror("failed to read the user dictionary");
 		return 1;
 	}
-	struct history history;
-	if (!history_init(&history)) {
+	struct history picks, commits;
+	if (!history_init(&picks, "history.tsv") || !history_init(&commits, "commits.tsv")) {
 		perror("failed to open the history");
 		return 1;
 	}
@@ -454,7 +454,7 @@ main(void)
 	}
 
 	wayjp.engine = malloc(sizeof(*wayjp.engine));
-	engine_init(wayjp.engine, &dict, &history);
+	engine_init(wayjp.engine, &dict, &picks, &commits);
 	wayjp.xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	wayjp.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	wayjp.mode_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);

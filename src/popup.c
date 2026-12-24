@@ -161,21 +161,33 @@ popup_show_candidates(struct popup *popup, const struct segment *seg)
 		return;
 	}
 
+	bool selecting = seg->selected >= 0;
 	int first = seg->selected / CANDIDATES_PER_PAGE * CANDIDATES_PER_PAGE;
 	int count = seg->num_candidates - first;
 	if (count > CANDIDATES_PER_PAGE) {
 		count = CANDIDATES_PER_PAGE;
 	}
 
-	/* Rows of candidates with their numbers, followed by the position */
+	/*
+	 * Rows of candidates with their numbers, followed by the position. The
+	 * numbers of suggestions cannot be typed until one of them is selected.
+	 */
 	struct row rows[CANDIDATES_PER_PAGE + 1];
 	for (int i = 0; i < count; i++) {
-		snprintf(rows[i].text, sizeof(rows[i].text), "%d  %s", i + 1,
-			segment_candidate(seg, first + i));
+		const char *text = segment_candidate(seg, first + i);
+		if (selecting) {
+			snprintf(rows[i].text, sizeof(rows[i].text), "%d  %s", i + 1, text);
+		} else {
+			snprintf(rows[i].text, sizeof(rows[i].text), "%s", text);
+		}
 		rows[i].style = first + i == seg->selected ? ROW_SELECTED : ROW_NORMAL;
 	}
-	snprintf(rows[count].text, sizeof(rows[count].text), "%d/%d",
-		seg->selected + 1, seg->num_candidates);
+	if (selecting) {
+		snprintf(rows[count].text, sizeof(rows[count].text), "%d/%d",
+			seg->selected + 1, seg->num_candidates);
+	} else {
+		snprintf(rows[count].text, sizeof(rows[count].text), "Tabキーで選択");
+	}
 	rows[count].style = ROW_DIM;
 	show_rows(popup, rows, count + 1);
 }

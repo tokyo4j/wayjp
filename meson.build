@@ -35,6 +35,7 @@ wayland_scanner = dependency('wayland-scanner', native : true)
 xkbcommon = dependency('xkbcommon')
 cairo = dependency('cairo')
 pangocairo = dependency('pangocairo')
+math = cc.find_library('m')
 
 # Wayland protocols
 scanner = find_program(wayland_scanner.get_variable('wayland_scanner'), native : true)
@@ -89,6 +90,7 @@ engine_src = [dict_data, files(
   'src/kana.c',
   'src/number.c',
   'src/romaji_table.c',
+  'src/suggestion.c',
   'src/user_dict.c',
 )]
 
@@ -97,7 +99,7 @@ executable('wayjp',
   'src/popup.c',
   engine_src,
   protocol_src,
-  dependencies : [wayland_client, xkbcommon, cairo, pangocairo],
+  dependencies : [wayland_client, xkbcommon, cairo, pangocairo, math],
   install : true)
 
 # Lets KWin offer wayjp as a virtual keyboard (input method)
@@ -111,4 +113,4 @@ executable('convert',
   'tools/convert.c',
   engine_src,
   include_directories : include_directories('src'),
-  dependencies : [xkbcommon])
+  dependencies : [xkbcommon, math])

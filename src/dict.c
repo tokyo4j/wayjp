@@ -34,31 +34,28 @@ dict_init(struct dict *dict)
 	}
 }
 
-static int
-compare_key(const char *reading, const char *key, size_t len)
-{
-	int ret = strncmp(reading, key, len);
-	if (ret == 0 && reading[len] != '\0') {
-		return 1;
-	}
-	return ret;
-}
-
 const struct dict_reading *
-dict_find(const struct dict_table *table, const char *key, size_t len)
+dict_lower_bound(const struct dict_table *table, const char *key, size_t len)
 {
 	uint32_t lo = 0, hi = table->num_readings;
 	while (lo < hi) {
 		uint32_t mid = lo + (hi - lo) / 2;
-		const struct dict_reading *r = &table->readings[mid];
-		int ret = compare_key(table->strings + r->key, key, len);
-		if (ret == 0) {
-			return r;
-		} else if (ret < 0) {
+		if (strncmp(table->strings + table->readings[mid].key, key, len) < 0) {
 			lo = mid + 1;
 		} else {
 			hi = mid;
 		}
 	}
-	return NULL;
+	return table->readings + lo;
+}
+
+const struct dict_reading *
+dict_find(const struct dict_table *table, const char *key, size_t len)
+{
+	const struct dict_reading *r = dict_lower_bound(table, key, len);
+	if (r == table->readings + table->num_readings) {
+		return NULL;
+	}
+	const char *reading = table->strings + r->key;
+	return !strncmp(reading, key, len) && reading[len] == '\0' ? r : NULL;
 }
