@@ -3,9 +3,11 @@
 
 #include <stdbool.h>
 #include "dict.h"
+#include "keymap.h"
 
 struct config {
 	char font[256];  /* of the popup, as a Pango font description */
+	struct keymap keymap;
 };
 
 /*
@@ -14,9 +16,11 @@ struct config {
  *
  *   font Sans 12
  *   word <reading in hiragana> <surface>
+ *   bind <states> <key> <command>
  *
- * Words are loaded into the user table of dict, and treated as nouns. Returns
- * false with errno set if the file cannot be read.
+ * Bindings are added to the default ones, as described in keymap_bind(). Words
+ * are loaded into the user table of dict, and treated as nouns. Returns false
+ * with errno set if the file cannot be read.
  */
 bool config_init(struct config *config, struct dict *dict);
 

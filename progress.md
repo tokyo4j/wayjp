@@ -53,6 +53,8 @@ UI:
 
 - [x] HiDPI scaling of the popup
 - [x] Font of the popup, set by e.g. `font Sans 12` in `~/.config/wayjp/config`
+- [x] Key bindings, set by e.g. `bind conversion Ctrl+j convert-next` in
+      `~/.config/wayjp/config`
 - [x] Tray icon
   - Shows the input mode, and clicking it turns the IME on or off.
 

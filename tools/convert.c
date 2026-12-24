@@ -30,7 +30,7 @@ main(void)
 	/* Left empty, since nothing is committed */
 	struct history history = {0};
 	struct engine *engine = malloc(sizeof(*engine));
-	engine_init(engine, &dict, &history, &history);
+	engine_init(engine, &config.keymap, &dict, &history, &history);
 	engine->enabled = true;
 
 	char line[1024];

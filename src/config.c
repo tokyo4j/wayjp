@@ -102,6 +102,14 @@ parse(char *text, uint16_t pos_id, struct config *config, struct dict_word **wor
 				continue;
 			}
 		}
+		if (value && !strcmp(key, "bind")) {
+			char *states = next_word(&value);
+			char *shortcut = next_word(&value);
+			const char *command = value;
+			if (command && keymap_bind(&config->keymap, states, shortcut, command)) {
+				continue;
+			}
+		}
 		fprintf(stderr, "config:%d: ignored an invalid line\n", line_num);
 	}
 	return num_words;
@@ -111,6 +119,7 @@ bool
 config_init(struct config *config, struct dict *dict)
 {
 	*config = (struct config){.font = DEFAULT_FONT};
+	keymap_init(&config->keymap);
 	FILE *file = open_file();
 	if (!file) {
 		return errno == ENOENT;

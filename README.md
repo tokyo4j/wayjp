@@ -71,7 +71,8 @@ When nothing is typed:
 | Muhenkan | Cycle through hiragana, katakana and halfwidth katakana |
 | Eisu (Caps Lock), Shift+Muhenkan | Toggle the alphanumeric mode |
 
-See `bindings` in [src/engine.c](src/engine.c) for all of them.
+See `default_bindings` in [src/keymap.c](src/keymap.c) for all of them, and
+[Key bindings](#key-bindings) to change them.
 
 ## Configuration
 
@@ -83,11 +84,46 @@ font Sans 12
 
 # User dictionary: word <reading in hiragana> <surface>
 word うぇいじぇーぴー wayjp
+
+# Key binding: bind <states> <key> <command>
+bind off Ctrl+space ime-on
+bind precomposition,composition,conversion Ctrl+space ime-off
 ```
 
 The history is saved in `~/.local/state/wayjp/` as plain text: `history.tsv` has
 the picked candidates, and `commits.tsv` has the committed conversions. Nothing
 is recorded in password fields or those marked as sensitive.
+
+### Key bindings
+
+`bind` lines are added to the default bindings, and later ones take precedence.
+The command `none` removes a binding.
+
+A key is an XKB keysym name, as shown by `xkbcli interactive-wayland`, optionally
+after `Shift+`, `Ctrl+` and `Alt+`. Keys other than letters and Tab have to be written
+as the symbol typed with Shift, e.g. `Shift+exclam`. Modifiers cannot be bound by
+themselves.
+
+The states are separated by commas:
+
+| State | |
+| --- | --- |
+| `off` | The IME is off |
+| `precomposition` | Nothing is typed |
+| `composition` | While typing |
+| `suggestion` | While typing with suggestions shown. Keys not bound here work as in `composition` |
+| `conversion` | While converting |
+
+Commands are available only in some of the states:
+
+| States | Commands |
+| --- | --- |
+| All | `none`, `ime-on`, `ime-off`, `mode-hiragana`, `mode-katakana`, `switch-kana-mode`, `toggle-alphanumeric` |
+| `precomposition` | `insert-space`, `insert-half-space`, `reconvert` |
+| `composition`, `suggestion` | `backspace`, `delete`, `move-left`, `move-right`, `move-beginning`, `move-end`, `convert`, `convert-or-space` |
+| `suggestion` | `select-suggestion`, `commit-first-suggestion` |
+| `composition`, `suggestion`, `conversion` | `commit`, `cancel`, `to-hiragana`, `to-katakana`, `to-halfwidth`, `to-full-alphanumeric`, `to-half-alphanumeric` |
+| `conversion` | `convert-next`, `convert-prev`, `next-page`, `prev-page`, `focus-left`, `focus-right`, `focus-first`, `focus-last`, `shrink-segment`, `expand-segment`, `commit-first-segment`, `cancel-conversion` |
 
 ## Development
 

@@ -8,20 +8,16 @@
 #include "converter.h"
 #include "dict.h"
 #include "history.h"
+#include "keymap.h"
 #include "suggestion.h"
 
 #define CANDIDATES_PER_PAGE 9
 /* Length of the text before the cursor used as context, in characters */
 #define CONTEXT_MAX 16
 
-enum engine_modifier {
-	ENGINE_SHIFT = 1 << 0,
-	ENGINE_CTRL = 1 << 1,
-	ENGINE_ALT = 1 << 2,
-};
-
 /* Input method state machine independent of Wayland */
 struct engine {
+	const struct keymap *keymap;
 	const struct dict *dict;
 	/* Conversion candidates picked over the top one, which are at the top the next time */
 	struct history *picks;
@@ -59,8 +55,8 @@ struct preedit {
 	int focus_begin, focus_end;
 };
 
-void engine_init(struct engine *e, const struct dict *dict, struct history *picks,
-	struct history *commits);
+void engine_init(struct engine *e, const struct keymap *keymap, const struct dict *dict,
+	struct history *picks, struct history *commits);
 /* Discards the composition */
 void engine_reset(struct engine *e);
 /*

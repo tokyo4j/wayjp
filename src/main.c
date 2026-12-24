@@ -96,13 +96,13 @@ engine_modifiers(struct xkb_state *state)
 {
 	uint32_t modifiers = 0;
 	if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) {
-		modifiers |= ENGINE_SHIFT;
+		modifiers |= MOD_SHIFT;
 	}
 	if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) {
-		modifiers |= ENGINE_CTRL;
+		modifiers |= MOD_CTRL;
 	}
 	if (xkb_state_mod_name_is_active(state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) {
-		modifiers |= ENGINE_ALT;
+		modifiers |= MOD_ALT;
 	}
 	return modifiers;
 }
@@ -496,7 +496,7 @@ main(void)
 	}
 
 	wayjp.engine = malloc(sizeof(*wayjp.engine));
-	engine_init(wayjp.engine, &dict, &picks, &commits);
+	engine_init(wayjp.engine, &config.keymap, &dict, &picks, &commits);
 	wayjp.xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	wayjp.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	wayjp.mode_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
