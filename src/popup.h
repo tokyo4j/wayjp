@@ -35,7 +35,7 @@ struct popup {
 
 void popup_init(struct popup *popup, struct wl_compositor *compositor, struct wl_shm *shm,
 	struct zwp_input_panel_v1 *panel, struct wp_viewporter *viewporter,
-	struct wp_fractional_scale_manager_v1 *scale_manager);
+	struct wp_fractional_scale_manager_v1 *scale_manager, const char *font);
 void popup_hide(struct popup *popup);
 /* Shows the page of candidates containing the selected one, or hides if seg is NULL. */
 void popup_show_candidates(struct popup *popup, const struct segment *seg);

@@ -4,9 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "config.h"
 #include "dict_builder.h"
 #include "kana.h"
-#include "user_dict.h"
+
+#define DEFAULT_FONT "Sans 12"
+#define BLANKS " \t"
 
 /*
  * Costs from mozc's user dictionary. Readings shorter than 4 characters are
@@ -29,7 +32,7 @@ open_file(void)
 		str_append(path, sizeof(path), home);
 		str_append(path, sizeof(path), "/.config");
 	}
-	str_append(path, sizeof(path), "/wayjp/dictionary.tsv");
+	str_append(path, sizeof(path), "/wayjp/config");
 	return fopen(path, "re");
 }
 
@@ -51,9 +54,23 @@ is_valid_string(const char *s)
 	return len > 0 && len < DICT_STRING_SIZE && !strchr(s, '\t') && utf8_is_valid(s);
 }
 
-/* Splits text in place into words, which point into it. Returns the number of words. */
+/* Splits off the first word of *s in place, and advances *s to the next one or NULL. */
+static char *
+next_word(char **s)
+{
+	char *word = strsep(s, BLANKS);
+	if (*s) {
+		*s += strspn(*s, BLANKS);
+	}
+	return word;
+}
+
+/*
+ * Parses text in place into config and words, whose strings point into text.
+ * Returns the number of words.
+ */
 static uint32_t
-parse_words(char *text, uint16_t pos_id, struct dict_word **words)
+parse(char *text, uint16_t pos_id, struct config *config, struct dict_word **words)
 {
 	uint32_t num_words = 0, cap = 0;
 	char *line;
@@ -61,30 +78,39 @@ parse_words(char *text, uint16_t pos_id, struct dict_word **words)
 		if (line[0] == '\0' || line[0] == '#') {
 			continue;
 		}
-		const char *reading = strsep(&line, "\t");
-		const char *surface = line;
-		if (!surface || !is_valid_string(reading) || !is_valid_string(surface)) {
-			fprintf(stderr, "dictionary.tsv:%d: ignored an invalid line\n", line_num);
+		char *value = line;
+		const char *key = next_word(&value);
+		if (value && !strcmp(key, "font") && strlen(value) < sizeof(config->font)) {
+			strcpy(config->font, value);
 			continue;
 		}
-		if (num_words == cap) {
-			cap = cap ? cap * 2 : 256;
-			*words = realloc(*words, cap * sizeof(**words));
+		if (value && !strcmp(key, "word")) {
+			const char *reading = next_word(&value);
+			const char *surface = value;
+			if (surface && is_valid_string(reading) && is_valid_string(surface)) {
+				if (num_words == cap) {
+					cap = cap ? cap * 2 : 256;
+					*words = realloc(*words, cap * sizeof(**words));
+				}
+				(*words)[num_words++] = (struct dict_word){
+					.reading = reading,
+					.surface = surface,
+					.lid = pos_id,
+					.rid = pos_id,
+					.cost = word_cost(reading),
+				};
+				continue;
+			}
 		}
-		(*words)[num_words++] = (struct dict_word){
-			.reading = reading,
-			.surface = surface,
-			.lid = pos_id,
-			.rid = pos_id,
-			.cost = word_cost(reading),
-		};
+		fprintf(stderr, "config:%d: ignored an invalid line\n", line_num);
 	}
 	return num_words;
 }
 
 bool
-user_dict_init(struct dict *dict)
+config_init(struct config *config, struct dict *dict)
 {
+	*config = (struct config){.font = DEFAULT_FONT};
 	FILE *file = open_file();
 	if (!file) {
 		return errno == ENOENT;
@@ -100,7 +126,7 @@ user_dict_init(struct dict *dict)
 	}
 
 	struct dict_word *words = NULL;
-	uint32_t num_words = parse_words(text, dict->header.unknown_id, &words);
+	uint32_t num_words = parse(text, dict->header.unknown_id, config, &words);
 	dict_table_build(&dict->tables[DICT_USER], words, num_words);
 	free(words);
 	free(text);

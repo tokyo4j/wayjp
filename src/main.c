@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
+#include "config.h"
 #include "dict.h"
 #include "engine.h"
 #include "fractional-scale-v1-client-protocol.h"
@@ -16,7 +17,6 @@
 #include "popup.h"
 #include "text-input-unstable-v1-client-protocol.h"
 #include "tray.h"
-#include "user_dict.h"
 #include "viewporter-client-protocol.h"
 
 #define KEY_COUNT 0x300  /* KEY_CNT in linux/input-event-codes.h */
@@ -466,8 +466,9 @@ main(void)
 {
 	struct dict dict;
 	dict_init(&dict);
-	if (!user_dict_init(&dict)) {
-		perror("failed to read the user dictionary");
+	struct config config;
+	if (!config_init(&config, &dict)) {
+		perror("failed to read the configuration");
 		return 1;
 	}
 	struct history picks, commits;
@@ -502,7 +503,7 @@ main(void)
 	wayjp.repeat_rate = DEFAULT_REPEAT_RATE;
 	wayjp.repeat_delay = DEFAULT_REPEAT_DELAY;
 	popup_init(&wayjp.popup, wayjp.compositor, wayjp.shm, wayjp.input_panel,
-		wayjp.viewporter, wayjp.scale_manager);
+		wayjp.viewporter, wayjp.scale_manager, config.font);
 	tray_init(&wayjp.tray, engine_mode_label(wayjp.engine), handle_tray_click, &wayjp);
 	zwp_input_method_v1_add_listener(wayjp.input_method, &input_method_listener, &wayjp);
 

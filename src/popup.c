@@ -7,7 +7,6 @@
 #include <unistd.h>
 #include "popup.h"
 
-#define FONT "Sans 12"
 #define PADDING 4
 #define BORDER 1
 #define SCALE_UNIT 120  /* of fractional-scale-v1 */
@@ -164,14 +163,14 @@ static const struct wp_fractional_scale_v1_listener fractional_scale_listener = 
 void
 popup_init(struct popup *popup, struct wl_compositor *compositor, struct wl_shm *shm,
 		struct zwp_input_panel_v1 *panel, struct wp_viewporter *viewporter,
-		struct wp_fractional_scale_manager_v1 *scale_manager)
+		struct wp_fractional_scale_manager_v1 *scale_manager, const char *font)
 {
 	popup->shm = shm;
 	popup->surface = wl_compositor_create_surface(compositor);
 	popup->panel_surface = zwp_input_panel_v1_get_input_panel_surface(panel, popup->surface);
 	zwp_input_panel_surface_v1_set_overlay_panel(popup->panel_surface);
 	popup->viewport = wp_viewporter_get_viewport(viewporter, popup->surface);
-	popup->font = pango_font_description_from_string(FONT);
+	popup->font = pango_font_description_from_string(font);
 	popup->scale = SCALE_UNIT;
 	struct wp_fractional_scale_v1 *fractional_scale =
 		wp_fractional_scale_manager_v1_get_fractional_scale(scale_manager, popup->surface);

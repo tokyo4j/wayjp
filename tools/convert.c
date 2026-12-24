@@ -1,7 +1,7 @@
 /*
  * Types each line of stdin as romaji into the engine, prints the suggestions,
  * converts it, and prints the segments with their candidates. For testing the
- * engine. The user dictionary is loaded, so set XDG_CONFIG_HOME for
+ * engine. The configuration is loaded, so set XDG_CONFIG_HOME for
  * reproducible results.
  *
  * A line may be "text<TAB>romaji" to type after the text, or "text<TAB>" to
@@ -12,8 +12,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "config.h"
 #include "engine.h"
-#include "user_dict.h"
 
 #define PRINTED_CANDIDATES 12
 
@@ -22,8 +22,9 @@ main(void)
 {
 	struct dict dict;
 	dict_init(&dict);
-	if (!user_dict_init(&dict)) {
-		perror("failed to read the user dictionary");
+	struct config config;
+	if (!config_init(&config, &dict)) {
+		perror("failed to read the configuration");
 		return 1;
 	}
 	/* Left empty, since nothing is committed */

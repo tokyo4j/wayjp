@@ -16,7 +16,7 @@
 enum dict_table_type {
 	/* Words that sentences are converted into */
 	DICT_SYSTEM,
-	DICT_USER,  /* empty unless loaded by user_dict_init() */
+	DICT_USER,  /* empty unless loaded by config_init() */
 	DICT_NUM_WORD_TABLES,
 	/*
 	 * Characters only offered as candidates, whose entries have no POS or

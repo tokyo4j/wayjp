@@ -16,7 +16,7 @@ Planned features, in order. See `refs/mozc` for how mozc implements them.
   - Choices are per segment including particles, so picking `橋を` does not
     affect `はしが`.
 - [x] **4. User dictionary**
-  - Load `reading → surface` lines from `~/.config/wayjp/dictionary.tsv` at
+  - Load `word <reading> <surface>` lines from `~/.config/wayjp/config` at
     startup, and add them to the lattice in `viterbi()` as nouns.
 - [x] **5. Symbols, emoji and single kanji**
   - Compile mozc's tables into the dictionary with `mkdict`, so that e.g.
@@ -52,6 +52,7 @@ Conversion:
 UI:
 
 - [x] HiDPI scaling of the popup
+- [x] Font of the popup, set by e.g. `font Sans 12` in `~/.config/wayjp/config`
 - [x] Tray icon
   - Shows the input mode, and clicking it turns the IME on or off.
 

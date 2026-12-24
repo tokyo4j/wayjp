@@ -93,6 +93,7 @@ dict_data = custom_target('dict_data',
 engine_src = [dict_data, files(
   'src/bit_vector.c',
   'src/composer.c',
+  'src/config.c',
   'src/converter.c',
   'src/date.c',
   'src/dict.c',
@@ -106,7 +107,6 @@ engine_src = [dict_data, files(
   'src/romaji_table.c',
   'src/suggestion.c',
   'src/trie.c',
-  'src/user_dict.c',
 )]
 
 executable('wayjp',
