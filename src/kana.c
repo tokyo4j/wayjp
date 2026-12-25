@@ -7,6 +7,7 @@
 #define KATAKANA_OFFSET (0x30a1 - 0x3041)
 #define FULLWIDTH_OFFSET (0xff01 - 0x21)
 #define IDEOGRAPHIC_SPACE 0x3000
+#define MINUS_SIGN 0x2212
 
 /*
  * From mozc's src/data/preedit/fullwidthkatakana-halfwidthkatakana.tsv
@@ -196,6 +197,8 @@ to_halfwidth(char *dst, size_t size, const char *src)
 		}
 		if (cp == IDEOGRAPHIC_SPACE) {
 			cp = ' ';
+		} else if (cp == MINUS_SIGN) {
+			cp = '-';
 		} else if (cp >= 0x21 + FULLWIDTH_OFFSET && cp <= 0x7e + FULLWIDTH_OFFSET) {
 			cp -= FULLWIDTH_OFFSET;
 		}

@@ -310,14 +310,89 @@ composer_remove_head(struct composer *c, int len)
 	c->cursor = c->len;
 }
 
+static bool
+is_digit(uint32_t cp)
+{
+	return (cp >= '0' && cp <= '9') || (cp >= 0xff10 && cp <= 0xff19);
+}
+
+/* Whether a chunk is a digit or a letter, including romaji not yet converted */
+static bool
+is_alphanumeric(const struct chunk *chunk)
+{
+	char halfwidth[sizeof(chunk->kana)];
+	to_halfwidth(halfwidth, sizeof(halfwidth), chunk->kana);
+	return is_digit(halfwidth[0]) || is_letter(halfwidth[0]);
+}
+
+/* Whether a chunk is a symbol that numbers are combined with */
+static bool
+is_operator(const struct chunk *chunk)
+{
+	char halfwidth[sizeof(chunk->kana)];
+	to_halfwidth(halfwidth, sizeof(halfwidth), chunk->kana);
+	return strchr("+*/=()<>", halfwidth[0]);
+}
+
+static bool
+is_long_vowel(const struct chunk *chunk)
+{
+	return !strcmp(chunk->kana, "ー");
+}
+
+/*
+ * Whether a punctuation mark typed in a kana mode is a part of a number or an
+ * expression, following mozc: it is after a digit, a letter or an operator, or
+ * is a sign at the beginning
+ */
+static bool
+is_in_number(const struct composer *c, int index)
+{
+	if (index == 0) {
+		const char *next = c->chunks[1].kana;
+		return is_long_vowel(&c->chunks[0]) && c->len > 1 && is_digit(utf8_next(&next));
+	}
+	int prev = index - 1;
+	while (prev > 0 && is_long_vowel(&c->chunks[index]) && is_long_vowel(&c->chunks[prev])) {
+		prev--;
+	}
+	if (!is_operator(&c->chunks[prev])) {
+		return is_alphanumeric(&c->chunks[prev]);
+	}
+	/* Keep symbols such as "＜ー" */
+	for (int i = 0; i < c->len; i++) {
+		if (is_alphanumeric(&c->chunks[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Returns the kana of a chunk, or a punctuation mark for numbers in place of a Japanese one. */
+static const char *
+chunk_kana(const struct composer *c, int index)
+{
+	static const char *const marks[][2] = {{"ー", "−"}, {"、", "，"}, {"。", "．"}};
+	const struct chunk *chunk = &c->chunks[index];
+	if (chunk->mode != MODE_ALPHANUMERIC) {
+		for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
+			if (!strcmp(chunk->kana, marks[i][0]) && is_in_number(c, index)) {
+				return marks[i][1];
+			}
+		}
+	}
+	return chunk->kana;
+}
+
 bool
 composer_may_become(const struct composer *c, const char *reading)
 {
 	char pending[ROMAJI_MAX + 1];
 	int pending_begin = find_pending(c, pending);
 	for (int i = 0; i < pending_begin; i++) {
-		size_t len = strlen(c->chunks[i].kana);
-		if (strncmp(reading, c->chunks[i].kana, len)) {
+		const char *kana = chunk_kana(c, i);
+		size_t len = strlen(kana);
+		if (strncmp(reading, kana, len)) {
 			return false;
 		}
 		reading += len;
@@ -340,7 +415,7 @@ composer_kana(const struct composer *c, int begin, int end, char *dst, size_t si
 {
 	dst[0] = '\0';
 	for (int i = begin; i < end; i++) {
-		str_append(dst, size, c->chunks[i].kana);
+		str_append(dst, size, chunk_kana(c, i));
 	}
 }
 
@@ -349,18 +424,18 @@ composer_text(const struct composer *c, int begin, int end, char *dst, size_t si
 {
 	dst[0] = '\0';
 	for (int i = begin; i < end; i++) {
-		const struct chunk *chunk = &c->chunks[i];
-		char text[sizeof(chunk->kana)];
-		switch (chunk->mode) {
+		const char *kana = chunk_kana(c, i);
+		char text[sizeof(c->chunks[i].kana)];
+		switch (c->chunks[i].mode) {
 		case MODE_HIRAGANA:
 		case MODE_ALPHANUMERIC:
-			strcpy(text, chunk->kana);
+			strcpy(text, kana);
 			break;
 		case MODE_KATAKANA:
-			to_katakana(text, sizeof(text), chunk->kana);
+			to_katakana(text, sizeof(text), kana);
 			break;
 		case MODE_HALF_KATAKANA:
-			to_halfwidth(text, sizeof(text), chunk->kana);
+			to_halfwidth(text, sizeof(text), kana);
 			break;
 		}
 		str_append(dst, size, text);

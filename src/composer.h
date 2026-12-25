@@ -33,7 +33,9 @@ struct chunk {
  * starts temporary Latin input, which continues while the cursor is after a
  * character typed so. Romaji not yet converted is converted together with what is
  * typed right after it, even if they were once apart, e.g. "k" and "a" after
- * deleting "s" between them.
+ * deleting "s" between them. Punctuation in numbers is not that of Japanese, e.g.
+ * "3.14" is "３．１４" rather than "３。１４", which depends on the characters around
+ * it, so chunks keep the Japanese one.
  */
 struct composer {
 	enum input_mode mode;

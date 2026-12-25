@@ -39,8 +39,6 @@
 /* Number of the top candidates of each segment searched for collocations */
 #define COLLOCATION_CANDIDATES 12
 
-/* What "-" typed as "ー" becomes in halfwidth */
-#define HALFWIDTH_LONG_VOWEL 0xff70
 /* Size of a buffer for any reading in halfwidth, where "が" takes two characters */
 #define POSTCODE_SIZE (READING_MAX * 6 + 1)
 
@@ -425,26 +423,19 @@ static struct range
 find_symbols(const struct dict_table *table, const char *reading)
 {
 	char key[READING_MAX * 4 + 1];
-	to_fullwidth(key, sizeof(key), reading);
+	/* The sign that "-" in a number is typed as, which has no symbols by itself */
+	to_fullwidth(key, sizeof(key), strcmp(reading, "−") ? reading : "-");
 	return dict_find(table, key, strlen(key));
 }
 
 /*
- * Finds the addresses for a NUL-terminated reading such as "１００ー０００１",
+ * Finds the addresses for a NUL-terminated reading such as "１００−０００１",
  * and stores it as a postcode, "100-0001".
  */
 static struct range
 find_addresses(const struct dict_table *table, const char *reading, char postcode[POSTCODE_SIZE])
 {
-	char halfwidth[POSTCODE_SIZE];
-	to_halfwidth(halfwidth, sizeof(halfwidth), reading);
-	const char *p = halfwidth;
-	char *dst = postcode;
-	while (*p) {
-		uint32_t cp = utf8_next(&p);
-		dst += utf8_encode(cp == HALFWIDTH_LONG_VOWEL ? '-' : cp, dst);
-	}
-	*dst = '\0';
+	to_halfwidth(postcode, POSTCODE_SIZE, reading);
 	return dict_find(table, postcode, strlen(postcode));
 }
 
