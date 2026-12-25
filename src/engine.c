@@ -263,7 +263,7 @@ update_suggestions(struct engine *e)
 		return;
 	}
 	struct suggestion live;
-	bool has_kana = composer->len > 0;
+	bool has_kana = composer_pending_begin(composer) > 0;
 	if (has_kana) {
 		convert_live(e, &live);
 	}

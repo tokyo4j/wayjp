@@ -24,7 +24,7 @@ struct search {
 	const struct dict *dict;
 	const struct composer *composer;
 	uint16_t prev_rid;
-	size_t typed_len;  /* of the kana of the composition, in bytes */
+	size_t typed_len;  /* of the composition without the pending romaji, in bytes */
 	struct candidate *candidates;
 	int num, cap;
 };
@@ -112,7 +112,8 @@ suggest(const struct dict *dict, const struct history *history,
 		struct suggestion suggestions[SUGGESTIONS_MAX])
 {
 	char typed[sizeof(composer->chunks)];
-	composer_kana(composer, 0, composer->len, typed, sizeof(typed));
+	int pending_begin = composer_pending_begin(composer);
+	composer_kana(composer, 0, pending_begin, typed, sizeof(typed));
 	/* Not suggested, as it can be committed as is */
 	char displayed[sizeof(composer->chunks)];
 	composer_text(composer, 0, composer->len, displayed, sizeof(displayed));
@@ -135,7 +136,7 @@ suggest(const struct dict *dict, const struct history *history,
 	if (conversion) {
 		add_candidate(&search, (struct candidate){.cost = conversion->cost});
 	}
-	if (composer->len + (composer->pending[0] != '\0') >= DICT_MIN_LEN) {
+	if (pending_begin + (pending_begin < composer->len) >= DICT_MIN_LEN) {
 		for (int t = 0; t < DICT_NUM_WORD_TABLES; t++) {
 			const struct dict_table *table = &dict->tables[t];
 			uint32_t node = trie_find(&table->readings, typed, search.typed_len);

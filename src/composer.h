@@ -22,22 +22,24 @@ enum input_mode {
  */
 struct chunk {
 	char kana[8];  /* hiragana in any kana mode, or a halfwidth character if typed as Latin */
-	char text[8];  /* kana as displayed, e.g. "ｶﾞ" for "が" */
 	char raw[8];  /* may be empty, e.g. for "ゃ" in "きゃ" (raw "kya" is on "き") */
+	enum input_mode mode;  /* to display kana in, which is as is for MODE_ALPHANUMERIC */
+	bool is_romaji;  /* a letter not yet converted into kana, e.g. "ｋ" (raw "k") */
 	bool temporary_latin;
 };
 
 /*
  * Composition of romaji input into kana. In the kana modes, an uppercase letter
  * starts temporary Latin input, which continues while the cursor is after a
- * character typed so.
+ * character typed so. Romaji not yet converted is converted together with what is
+ * typed right after it, even if they were once apart, e.g. "k" and "a" after
+ * deleting "s" between them.
  */
 struct composer {
 	enum input_mode mode;
 	struct chunk chunks[COMPOSER_MAX];
 	int len;
 	int cursor;       /* chunk index */
-	char pending[8];  /* romaji not yet converted, logically at the cursor */
 };
 
 /* Discards the composition, but keeps the mode */
@@ -50,9 +52,14 @@ void composer_input(struct composer *c, char ch);
 void composer_insert_space(struct composer *c, bool fullwidth);
 /* Replaces the composition with a reading that is not typed, displayed as is in any mode */
 void composer_set_reading(struct composer *c, const char *reading);
-/* Resolves the pending romaji, e.g. "n" into "ん" */
+/*
+ * Returns the beginning of the pending romaji, which is what may become a kana
+ * by typing more at the end of the composition. It is the end if there is none.
+ */
+int composer_pending_begin(const struct composer *c);
+/* Resolves the pending romaji, e.g. "n" into "ん", and moves the cursor to the end */
 void composer_flush(struct composer *c);
-/* Same, but discards romaji that is not a kana yet, e.g. "k" */
+/* Same, but discards pending romaji that is not a kana yet, e.g. "k" */
 void composer_flush_kana(struct composer *c);
 void composer_backspace(struct composer *c);
 void composer_delete(struct composer *c);
