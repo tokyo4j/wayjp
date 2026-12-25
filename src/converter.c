@@ -10,6 +10,7 @@
 #include <string.h>
 #include "converter.h"
 #include "date.h"
+#include "era.h"
 #include "kana.h"
 #include "number.h"
 
@@ -45,6 +46,7 @@
 /* The reading being converted */
 struct input {
 	const struct dict *dict;
+	const struct date_formats *date_formats;
 	const char *reading;
 	int offsets[READING_MAX + 1];  /* of the characters in bytes */
 };
@@ -472,7 +474,7 @@ add_symbols(struct segment *seg, const struct dict_table *table, const char *rea
 /*
  * Adds the forms of the number at the beginning of the best path of a segment if
  * it is typed in digits, unless there are more digits after it, as in "3.14".
- * Other radixes are only offered when nothing else is converted.
+ * Dates and other radixes are only offered when nothing else is converted.
  */
 static void
 add_typed_number(struct segment *seg, const struct input *input, const struct node *nodes,
@@ -488,12 +490,23 @@ add_typed_number(struct segment *seg, const struct input *input, const struct no
 	to_halfwidth(arabic, sizeof(arabic), digits);
 	add_digits(seg, arabic, suffix);
 
+	const char *rest = input->reading + input->offsets[nodes[0].end];
+	bool is_year = !strncmp(rest, "ねん", strlen("ねん"))
+		&& (strlen(arabic) == 3 || strlen(arabic) == 4);
+	if (is_year) {
+		struct texts eras = {0};
+		era_from_year(&eras, atoi(arabic));
+		add_texts(seg, &eras, suffix, false);
+	}
 	struct texts forms;
 	number_forms(&forms, arabic);
-	if (nodes[0].begin == 0 && input->reading[input->offsets[nodes[0].end]] == '\0') {
-		number_radixes(&forms, arabic);
-	}
 	add_texts(seg, &forms, suffix, false);
+	if (nodes[0].begin == 0 && *rest == '\0') {
+		struct texts others = {0};
+		date_from_digits(&others, arabic);
+		number_radixes(&others, arabic);
+		add_texts(seg, &others, suffix, false);
+	}
 }
 
 /*
@@ -543,7 +556,10 @@ fill_candidates(struct segment *seg, const struct input *input, const struct nod
 	struct range found_emoji = find_symbols(emoji, seg_reading);
 	int max_position = found_emoji.begin < found_emoji.end ? EMOJI_POSITION : CANDIDATES_MAX;
 	struct texts dates;
-	date_find(&dates, seg_reading, input_size(input, seg->begin, nodes[0].end));
+	date_find(&dates, input->date_formats, seg_reading,
+		input_size(input, seg->begin, nodes[0].end));
+	struct texts years = {0};
+	era_to_year(&years, seg_reading);
 
 	struct lattice lattice;
 	build_lattice(&lattice, input, seg->begin, seg->end, prev_rid);
@@ -560,6 +576,7 @@ fill_candidates(struct segment *seg, const struct input *input, const struct nod
 		}
 		if (!added_dates && (is_last || seg->num_candidates >= DATE_POSITION)) {
 			add_texts(seg, &dates, suffix, true);
+			add_texts(seg, &years, "", false);
 			added_dates = true;
 		}
 		if (!added_forms && pending.forms.num > 0
@@ -624,19 +641,22 @@ promote_collocation(const struct dict *dict, struct segment *left, struct segmen
 }
 
 int
-convert(const struct dict *dict, const char *reading, int begin, uint16_t prev_rid,
-		struct segment *segs, int num_fixed)
+convert(const struct dict *dict, const struct date_formats *date_formats,
+		const char *reading, int begin, uint16_t prev_rid, struct segment *segs, int num_fixed)
 {
-	struct input input = {.dict = dict, .reading = reading};
+	struct input input = {.dict = dict, .date_formats = date_formats, .reading = reading};
 	int len = utf8_offsets(reading, input.offsets, READING_MAX);
 	assert(len >= 0);
 
-	/* Keep a reading of symbols together, e.g. "ー＞" for "→", and a postcode */
+	/* Keep a reading of symbols together, e.g. "ー＞" for "→", a postcode, and a year */
 	const char *rest = reading + input.offsets[begin];
 	struct range symbols = find_symbols(&dict->tables[DICT_SYMBOL], rest);
 	char postcode[POSTCODE_SIZE];
 	struct range addresses = find_addresses(&dict->tables[DICT_ADDRESS], rest, postcode);
-	if (num_fixed == 0 && (symbols.begin < symbols.end || addresses.begin < addresses.end)) {
+	struct texts years = {0};
+	era_to_year(&years, rest);
+	if (num_fixed == 0 && (symbols.begin < symbols.end || addresses.begin < addresses.end
+				|| years.num > 0)) {
 		segs[0].begin = begin;
 		segs[0].end = len;
 		num_fixed = 1;

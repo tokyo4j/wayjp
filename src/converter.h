@@ -1,6 +1,7 @@
 #ifndef WAYJP_CONVERTER_H
 #define WAYJP_CONVERTER_H
 
+#include "date.h"
 #include "dict.h"
 #include "lattice.h"
 
@@ -35,8 +36,8 @@ struct segment {
  * num_fixed segments are given by the caller, and the rest are found
  * automatically. prev_rid is the right POS id of the word before begin.
  */
-int convert(const struct dict *dict, const char *reading, int begin, uint16_t prev_rid,
-	struct segment *segs, int num_fixed);
+int convert(const struct dict *dict, const struct date_formats *date_formats,
+	const char *reading, int begin, uint16_t prev_rid, struct segment *segs, int num_fixed);
 
 /* Adds a candidate unless it is a duplicate or the segment is full. */
 void segment_add_candidate(struct segment *seg, const char *text);

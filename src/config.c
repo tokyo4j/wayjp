@@ -61,6 +61,18 @@ next_word(char **s)
 	return word;
 }
 
+/* Returns false if the format is invalid or there are too many. */
+static bool
+add_date_format(struct texts *formats, const char *format)
+{
+	if (formats->num == DATE_FORMATS_MAX || strlen(format) >= TEXT_SIZE
+			|| !is_valid_string(format)) {
+		return false;
+	}
+	texts_add(formats, "%s", format);
+	return true;
+}
+
 /*
  * Parses text in place into config and words, whose strings point into text.
  * Returns the number of words.
@@ -78,6 +90,14 @@ parse(char *text, uint16_t pos_id, struct config *config, struct dict_word **wor
 		const char *key = next_word(&value);
 		if (value && !strcmp(key, "font") && strlen(value) < sizeof(config->font)) {
 			strcpy(config->font, value);
+			continue;
+		}
+		if (value && !strcmp(key, "date-format")
+				&& add_date_format(&config->date_formats.date, value)) {
+			continue;
+		}
+		if (value && !strcmp(key, "datetime-format")
+				&& add_date_format(&config->date_formats.datetime, value)) {
 			continue;
 		}
 		if (value && !strcmp(key, "word")) {

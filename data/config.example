@@ -8,6 +8,11 @@ font Sans 12
 #word うぇいじぇーぴー wayjp
 #word めーる user@example.com
 
+# Additional formats of dates for "きょう" etc., and of the date and time for
+# "にちじ", as described in strftime(3)
+#date-format %Y.%m.%d
+#datetime-format %Y-%m-%dT%H:%M:%S
+
 # Key bindings, added to the default ones: bind <states> <key> <command>
 # See README.md for the available states and commands.
 

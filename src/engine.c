@@ -10,10 +10,11 @@ _Static_assert(COMPOSER_MAX <= READING_MAX, "a composition must fit in a reading
 
 void
 engine_init(struct engine *e, const struct keymap *keymap, const struct dict *dict,
-		struct history *picks, struct history *commits)
+		const struct date_formats *date_formats, struct history *picks, struct history *commits)
 {
 	e->keymap = keymap;
 	e->dict = dict;
+	e->date_formats = date_formats;
 	e->picks = picks;
 	e->commits = commits;
 }
@@ -136,7 +137,8 @@ convert_from(struct engine *e, int index, int num_fixed)
 	composer_kana(&e->composer, 0, e->composer.len, reading, sizeof(reading));
 	int begin = index > 0 ? e->segs[index - 1].end : 0;
 	uint16_t prev_rid = index > 0 ? e->segs[index - 1].rid : e->context_rid;
-	e->num_segs = index + convert(e->dict, reading, begin, prev_rid, e->segs + index, num_fixed);
+	e->num_segs = index + convert(e->dict, e->date_formats, reading, begin, prev_rid,
+		e->segs + index, num_fixed);
 
 	for (int i = index; i < e->num_segs; i++) {
 		for (enum command type = CMD_TO_HIRAGANA; type <= CMD_TO_HALF_ALPHANUMERIC; type++) {

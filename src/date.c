@@ -1,3 +1,5 @@
+#include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "date.h"
@@ -80,6 +82,17 @@ add_time(struct texts *dates, const struct tm *tm)
 }
 
 static void
+add_formatted(struct texts *dates, const struct texts *formats, const struct tm *tm)
+{
+	for (int i = 0; i < formats->num; i++) {
+		char text[TEXT_SIZE];
+		if (strftime(text, sizeof(text), formats->texts[i], tm) > 0) {
+			texts_add(dates, "%s", text);
+		}
+	}
+}
+
+static void
 move_day(struct tm *tm, int days)
 {
 	tm->tm_mday += days;
@@ -90,7 +103,7 @@ move_day(struct tm *tm, int days)
 }
 
 void
-date_find(struct texts *dates, const char *reading, size_t len)
+date_find(struct texts *dates, const struct date_formats *formats, const char *reading, size_t len)
 {
 	dates->num = 0;
 	const struct date_word *word = NULL;
@@ -123,6 +136,7 @@ date_find(struct texts *dates, const char *reading, size_t len)
 	}
 	case DATE_DAY:
 		move_day(&tm, word->value);
+		add_formatted(dates, &formats->date, &tm);
 		add_day(dates, &tm);
 		break;
 	case DATE_WEEKDAY:
@@ -134,8 +148,88 @@ date_find(struct texts *dates, const char *reading, size_t len)
 		add_time(dates, &tm);
 		break;
 	case DATE_DAY_AND_TIME:
+		add_formatted(dates, &formats->datetime, &tm);
 		texts_add(dates, "%d/%02d/%02d %d:%02d", tm.tm_year + 1900, tm.tm_mon + 1,
 			tm.tm_mday, tm.tm_hour, tm.tm_min);
 		break;
+	}
+}
+
+static bool
+is_date(int month, int day)
+{
+	static const int num_days[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+	return month >= 1 && month <= 12 && day >= 1 && day <= num_days[month - 1];
+}
+
+/* Whether it is a time, including those after midnight such as 25:00 */
+static bool
+is_time(int hour, int minute)
+{
+	return hour < 30 && minute < 60;
+}
+
+static bool
+has_leading_zero(const char *digits)
+{
+	return digits[0] == '0' && digits[1] != '\0';
+}
+
+/*
+ * Adds the date and time that digits split into two may mean, without adding or
+ * removing zeros. Following mozc, unusual ones such as "1/05" and "12:5" are
+ * left out.
+ */
+static void
+add_split_digits(struct texts *dates, const char *high, const char *low)
+{
+	int high_value = atoi(high), low_value = atoi(low);
+	bool is_plain = !has_leading_zero(high) && !has_leading_zero(low);
+	bool is_padded = strlen(high) == 2 && strlen(low) == 2;
+
+	if (is_date(high_value, low_value)) {
+		if (is_plain || is_padded) {
+			texts_add(dates, "%s/%s", high, low);
+		}
+		if (is_plain) {
+			texts_add(dates, "%s月%s日", high, low);
+		}
+	}
+	if (!is_time(high_value, low_value) || (has_leading_zero(high) && !is_padded)) {
+		return;
+	}
+	if (strlen(low) == 2) {
+		texts_add(dates, "%s:%s", high, low);
+	}
+	texts_add(dates, "%s時%s分", high, low);
+	if (has_leading_zero(high)) {
+		return;
+	}
+	if (low_value == 30) {
+		texts_add(dates, "%s時半", high);
+	}
+	static const char *const half_days[] = {"午前", "午後"};
+	for (int i = 0; i < 2 && high_value < 12; i++) {
+		texts_add(dates, "%s%s時%s分", half_days[i], high, low);
+		if (low_value == 30) {
+			texts_add(dates, "%s%s時半", half_days[i], high);
+		}
+	}
+}
+
+void
+date_from_digits(struct texts *dates, const char *digits)
+{
+	int len = strlen(digits);
+	if (len < 2 || len > 4) {
+		return;
+	}
+	for (int high_len = 1; high_len <= 2; high_len++) {
+		int low_len = len - high_len;
+		if (low_len >= 1 && low_len <= 2) {
+			char high[3] = "";
+			memcpy(high, digits, high_len);
+			add_split_digits(dates, high, digits + high_len);
+		}
 	}
 }

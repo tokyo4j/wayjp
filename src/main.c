@@ -523,7 +523,8 @@ main(void)
 	}
 
 	wayjp.engine = calloc(1, sizeof(*wayjp.engine));
-	engine_init(wayjp.engine, &config.keymap, &dict, &picks, &commits);
+	engine_init(wayjp.engine, &config.keymap, &dict, &config.date_formats,
+		&picks, &commits);
 	wayjp.xkb_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	wayjp.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	wayjp.mode_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);

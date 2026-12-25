@@ -100,6 +100,7 @@ engine_src = [dict_data, files(
   'src/dict.c',
   'src/dict_builder.c',
   'src/engine.c',
+  'src/era.c',
   'src/history.c',
   'src/kana.c',
   'src/keymap.c',

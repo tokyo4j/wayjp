@@ -6,6 +6,7 @@
 #include <xkbcommon/xkbcommon.h>
 #include "composer.h"
 #include "converter.h"
+#include "date.h"
 #include "dict.h"
 #include "history.h"
 #include "keymap.h"
@@ -28,6 +29,7 @@ enum candidate_view {
 struct engine {
 	const struct keymap *keymap;
 	const struct dict *dict;
+	const struct date_formats *date_formats;
 	/* Conversion candidates picked over the top one, which are at the top the next time */
 	struct history *picks;
 	/* All conversions and suggestions committed, which are suggested */
@@ -69,7 +71,7 @@ struct preedit {
  * segments unallocated.
  */
 void engine_init(struct engine *e, const struct keymap *keymap, const struct dict *dict,
-	struct history *picks, struct history *commits);
+	const struct date_formats *date_formats, struct history *picks, struct history *commits);
 /* Discards the composition */
 void engine_reset(struct engine *e);
 /*

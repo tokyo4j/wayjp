@@ -35,6 +35,9 @@ For example:
 | `3` | ３, 三, Ⅲ, ③ |
 | `12345` | １２３４５, 12,345, 1万2345, 0x3039 |
 | `kyou` | 今日, and today's date in several formats |
+| `1225` | １２２５, and 12/25, 12:25, 12月25日 |
+| `shouwa50nen` | 昭和５０年, 1975年 |
+| `1989nen` | １９８９年, 平成元年, 昭和64年 |
 | `yajirusi` | 矢印, →, ← |
 | `arigatou` | ありがとう, 🙏 |
 | `100-0001` | 東京都千代田区千代田 |
@@ -108,8 +111,8 @@ See `default_bindings` in [src/keymap.c](src/keymap.c) for all of them, and
 
 ## Configuration
 
-`~/.config/wayjp/config` sets the font of the popup, the user dictionary and key
-bindings. It is loaded at startup, so restart wayjp to apply changes. Start from
+`~/.config/wayjp/config` sets the font of the popup, the user dictionary, formats
+of dates and key bindings. It is loaded at startup, so restart wayjp to apply changes. Start from
 [data/config.example](data/config.example), which is also installed in
 `/usr/share/doc/wayjp/` or `/usr/local/share/doc/wayjp/`:
 
