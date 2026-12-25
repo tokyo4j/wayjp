@@ -125,14 +125,10 @@ register_item(struct tray *tray)
 }
 
 static int
-handle_watcher_owner_changed(sd_bus_message *message, void *data, sd_bus_error *error)
+handle_host_registered(sd_bus_message *message, void *data, sd_bus_error *error)
 {
-	const char *name, *old_owner, *new_owner;
-	int ret = sd_bus_message_read(message, "sss", &name, &old_owner, &new_owner);
-	if (ret >= 0 && new_owner[0] != '\0') {
-		register_item(data);
-	}
-	return ret;
+	register_item(data);
+	return 0;
 }
 
 void
@@ -146,11 +142,14 @@ tray_init(struct tray *tray, const char *label, void (*handle_click)(void *data)
 	}
 	ret = sd_bus_add_object_vtable(tray->bus, NULL, ITEM_PATH, ITEM_INTERFACE, item_vtable, tray);
 	assert(ret >= 0);
-	/* The watcher is a part of the panel, which may start later or restart */
+	/*
+	 * The panel may start later or restart. Its watcher may not accept items yet when its
+	 * name appears on the bus, but does when it announces the host.
+	 */
 	sd_bus_add_match(tray->bus, NULL,
-		"type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',"
-		"member='NameOwnerChanged',arg0='" WATCHER_NAME "'",
-		handle_watcher_owner_changed, tray);
+		"type='signal',path='" WATCHER_PATH "',interface='" WATCHER_NAME "',"
+		"member='StatusNotifierHostRegistered'",
+		handle_host_registered, tray);
 	register_item(tray);
 }
 
