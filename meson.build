@@ -73,6 +73,7 @@ dict_inputs = [
   'data/mozc/connection_single_column.txt',
   'data/mozc/symbol.tsv',
   'data/mozc/emoji_data.tsv',
+  'data/mozc/emoticon.tsv',
   'data/mozc/single_kanji.tsv',
   'data/mozc/collocation.txt',
   'data/postcode.tsv',

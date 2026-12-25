@@ -2,8 +2,8 @@
  * Compiles mozc's dictionary data into the binary format described in
  * src/dict.h.
  *
- * Usage: mkdict OUTPUT ID_DEF SEGMENTER_DEF CONNECTION SYMBOL EMOJI SINGLE_KANJI
- *               COLLOCATION POSTCODE DICTIONARY...
+ * Usage: mkdict OUTPUT ID_DEF SEGMENTER_DEF CONNECTION SYMBOL EMOJI EMOTICON
+ *               SINGLE_KANJI COLLOCATION POSTCODE DICTIONARY...
  */
 #include <assert.h>
 #include <regex.h>
@@ -379,6 +379,23 @@ read_emoji(const char *path, struct word_list *list)
 	}
 }
 
+/*
+ * Reads lines "<emoticon>\t<readings>[\t<categories>]" after a header. Like in
+ * mozc, all of them are also read as "かおもじ" and "かお".
+ */
+static void
+read_emoticons(const char *path, struct word_list *list)
+{
+	char *text = read_file(path);
+	char *line = next_line(&text);
+	while ((line = next_line(&text))) {
+		char *fields[2];
+		split_fields(line, fields, 2);
+		add_character(list, fields[0], fields[1]);
+		add_character(list, fields[0], (char[]){"かおもじ かお"});
+	}
+}
+
 /* Reads lines "<reading>\t<kanji>...", where kanji are not separated. */
 static void
 read_single_kanji(const char *path, struct word_list *list)
@@ -462,9 +479,9 @@ write_table(FILE *out, const struct dict_table *table, uint32_t num_tokens)
 int
 main(int argc, char **argv)
 {
-	if (argc < 11) {
+	if (argc < 12) {
 		fprintf(stderr, "usage: %s OUTPUT ID_DEF SEGMENTER_DEF CONNECTION "
-			"SYMBOL EMOJI SINGLE_KANJI COLLOCATION POSTCODE DICTIONARY...\n", argv[0]);
+			"SYMBOL EMOJI EMOTICON SINGLE_KANJI COLLOCATION POSTCODE DICTIONARY...\n", argv[0]);
 		return 1;
 	}
 
@@ -482,12 +499,13 @@ main(int argc, char **argv)
 	build_connection(&dict, read_connection(argv[4], num_ids));
 
 	struct word_list lists[DICT_NUM_TABLES] = {0};
-	read_single_kanji(argv[7], &lists[DICT_SINGLE_KANJI]);
+	read_single_kanji(argv[8], &lists[DICT_SINGLE_KANJI]);
 	read_symbols(argv[5], &lists[DICT_SYMBOL], &lists[DICT_SINGLE_KANJI]);
 	read_emoji(argv[6], &lists[DICT_EMOJI]);
-	read_collocations(argv[8], &lists[DICT_COLLOCATION]);
-	read_postcodes(argv[9], &lists[DICT_ADDRESS]);
-	for (int i = 10; i < argc; i++) {
+	read_emoticons(argv[7], &lists[DICT_EMOTICON]);
+	read_collocations(argv[9], &lists[DICT_COLLOCATION]);
+	read_postcodes(argv[10], &lists[DICT_ADDRESS]);
+	for (int i = 11; i < argc; i++) {
 		read_words(argv[i], &lists[DICT_SYSTEM]);
 	}
 

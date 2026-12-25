@@ -23,7 +23,7 @@ settings GUI or the rest of mozc's features, use fcitx5 with mozc instead.
 - Hiragana, katakana, halfwidth katakana and alphanumeric modes
 - User dictionary and configurable key bindings
 - Tray icon that shows the input mode, and turns the IME on or off when clicked
-- Conversion of numbers, dates, symbols, emoji and postcodes
+- Conversion of numbers, dates, symbols, emoji, emoticons and postcodes
 
 For example:
 
@@ -39,6 +39,7 @@ For example:
 | `shouwa50nen` | 昭和５０年, 1975年 |
 | `1989nen` | １９８９年, 平成元年, 昭和64年 |
 | `yajirusi` | 矢印, →, ← |
+| `nikoniko` | ニコニコ, 😊, ＼(^o^)／ |
 | `arigatou` | ありがとう, 🙏 |
 | `100-0001` | 東京都千代田区千代田 |
 

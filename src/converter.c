@@ -24,13 +24,14 @@
 #define MIN_STRUCTURE_COST 1151
 /* Limit on the partial paths extended for a segment, to bound the time */
 #define MAX_EXTENSIONS 5000
-/* Dates, symbols and emoji are offered after these numbers of candidates */
+/* Dates, symbols, emoji and emoticons are offered after these numbers of candidates */
 #define DATE_POSITION 3
 #define SYMBOL_POSITION 3
 #define EMOJI_POSITION 6
 /* The number of them offered there, leaving the rest to the end */
 #define PROMOTED_SYMBOLS 6
 #define PROMOTED_EMOJI 3
+#define PROMOTED_EMOTICONS 3
 
 /* Other forms of a number read in kana are offered this many candidates after its digits */
 #define NUMBER_FORMS_DISTANCE 3
@@ -513,8 +514,8 @@ add_typed_number(struct segment *seg, const struct input *input, const struct no
  * Fills the candidates of a segment whose best path is nodes[0..num_nodes).
  * Candidates are the addresses if the reading is a postcode, the best path,
  * other paths ranked by the costs in this context, the best path with its first
- * word replaced with dates or forms of a number, and symbols, emoji and single kanji for the whole
- * segment.
+ * word replaced with dates or forms of a number, and symbols, emoji,
+ * emoticons and single kanji for the whole segment.
  */
 static void
 fill_candidates(struct segment *seg, const struct input *input, const struct node *nodes,
@@ -549,6 +550,7 @@ fill_candidates(struct segment *seg, const struct input *input, const struct nod
 
 	const struct dict_table *symbols = &dict->tables[DICT_SYMBOL];
 	const struct dict_table *emoji = &dict->tables[DICT_EMOJI];
+	const struct dict_table *emoticons = &dict->tables[DICT_EMOTICON];
 	/*
 	 * Like mozc, offer symbols after the single kanji and kana that follow, as
 	 * symbols include rare kanji such as "齒" for "は", but not after emoji.
@@ -589,6 +591,7 @@ fill_candidates(struct segment *seg, const struct input *input, const struct nod
 					&& !is_single_kanji_or_kana(text)))) {
 			add_symbols(seg, symbols, seg_reading, PROMOTED_SYMBOLS);
 			add_symbols(seg, emoji, seg_reading, PROMOTED_EMOJI);
+			add_symbols(seg, emoticons, seg_reading, PROMOTED_EMOTICONS);
 			added_symbols = true;
 		}
 		if (!is_last) {
@@ -598,6 +601,7 @@ fill_candidates(struct segment *seg, const struct input *input, const struct nod
 	}
 	add_symbols(seg, symbols, seg_reading, CANDIDATES_MAX);
 	add_symbols(seg, emoji, seg_reading, CANDIDATES_MAX);
+	add_symbols(seg, emoticons, seg_reading, CANDIDATES_MAX);
 	add_symbols(seg, &dict->tables[DICT_SINGLE_KANJI], seg_reading, CANDIDATES_MAX);
 	free(search.paths);
 	free(search.heap);

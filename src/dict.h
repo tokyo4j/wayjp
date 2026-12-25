@@ -19,11 +19,12 @@ enum dict_table_type {
 	DICT_USER,  /* empty unless loaded by config_init() */
 	DICT_NUM_WORD_TABLES,
 	/*
-	 * Characters only offered as candidates, whose entries have no POS or
+	 * Characters and emoticons only offered as candidates, whose entries have no POS or
 	 * cost. ASCII characters in their readings are in fullwidth.
 	 */
 	DICT_SYMBOL = DICT_NUM_WORD_TABLES,
 	DICT_EMOJI,
+	DICT_EMOTICON,  /* e.g. "(^o^)" */
 	DICT_SINGLE_KANJI,  /* and rare symbols */
 	/* Addresses, whose readings are postcodes in halfwidth, e.g. "100-0001" */
 	DICT_ADDRESS,
