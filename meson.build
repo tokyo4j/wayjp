@@ -108,6 +108,7 @@ engine_src = [dict_data, files(
   'src/reverse.c',
   'src/romaji_table.c',
   'src/suggestion.c',
+  'src/texts.c',
   'src/trie.c',
 )]
 

@@ -1,9 +1,13 @@
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "kana.h"
 #include "number.h"
+
+/* The longest number with forms other than digits, which fits in uint64_t */
+#define FORMS_MAX_DIGITS 19
 
 struct part {
 	const char *reading;
@@ -124,4 +128,181 @@ number_parse(struct number *number, const char *reading, size_t len)
 	snprintf(number->arabic, sizeof(number->arabic), "%" PRIu64, total + small);
 	number->is_long = strlen(number->kanji) > strlen("一");
 	return number->kanji[0] != '\0';
+}
+
+/* Characters to write a number in kanji with */
+struct kanji_style {
+	const char *digits[10];
+	const char *ranks[4];      /* from 1 to 1000 */
+	const char *big_ranks[5];  /* powers of 10000 */
+	bool has_leading_one;      /* "壱拾" rather than "十" */
+};
+
+static const struct kanji_style plain_style = {
+	.digits = {"", "一", "二", "三", "四", "五", "六", "七", "八", "九"},
+	.ranks = {"", "十", "百", "千"},
+	.big_ranks = {"", "万", "億", "兆", "京"},
+};
+
+/* For legal documents */
+static const struct kanji_style formal_style = {
+	.digits = {"", "壱", "弐", "参", "四", "五", "六", "七", "八", "九"},
+	.ranks = {"", "拾", "百", "阡"},
+	.big_ranks = {"", "萬", "億", "兆", "京"},
+	.has_leading_one = true,
+};
+
+static void
+add_kanji(struct texts *forms, uint64_t value, const struct kanji_style *style)
+{
+	char text[TEXT_SIZE] = "";
+	uint64_t unit = 1000000000000000000;  /* of the digit */
+	for (int exponent = 18; exponent >= 0; exponent--, unit /= 10) {
+		int digit = value / unit % 10;
+		int rank = exponent % 4;
+		if (digit > 1 || (digit == 1 && (rank == 0 || style->has_leading_one))) {
+			str_append(text, sizeof(text), style->digits[digit]);
+		}
+		if (digit > 0) {
+			str_append(text, sizeof(text), style->ranks[rank]);
+		}
+		if (rank == 0 && value / unit % 10000 > 0) {
+			str_append(text, sizeof(text), style->big_ranks[exponent / 4]);
+		}
+	}
+	texts_add(forms, "%s", text);
+}
+
+/* Adds e.g. "12億3456万" and its fullwidth form. */
+static void
+add_digits_with_units(struct texts *forms, uint64_t value)
+{
+	char text[TEXT_SIZE] = "", fullwidth[TEXT_SIZE];
+	uint64_t unit = 10000000000000000;
+	for (int i = 4; i >= 0; i--, unit /= 10000) {
+		int group = value / unit % 10000;
+		if (group > 0) {
+			size_t len = strlen(text);
+			snprintf(text + len, sizeof(text) - len, "%d%s",
+				group, plain_style.big_ranks[i]);
+		}
+	}
+	to_fullwidth(fullwidth, sizeof(fullwidth), text);
+	texts_add(forms, "%s", text);
+	texts_add(forms, "%s", fullwidth);
+}
+
+/* Adds e.g. "1,234" and its fullwidth form. */
+static void
+add_separated(struct texts *forms, const char *arabic)
+{
+	char text[TEXT_SIZE] = "", fullwidth[TEXT_SIZE];
+	int len = strlen(arabic);
+	for (int i = 0; i < len; i++) {
+		if (i > 0 && (len - i) % 3 == 0) {
+			str_append(text, sizeof(text), ",");
+		}
+		str_append(text, sizeof(text), (char[]){arabic[i], '\0'});
+	}
+	to_fullwidth(fullwidth, sizeof(fullwidth), text);
+	texts_add(forms, "%s", text);
+	texts_add(forms, "%s", fullwidth);
+}
+
+/* Adds single characters for small numbers, e.g. "Ⅲ" and "③". */
+static void
+add_characters(struct texts *forms, uint64_t value)
+{
+	static const char *const superscripts[] = {
+		"⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹",
+	};
+	static const char *const subscripts[] = {
+		"₀", "₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈", "₉",
+	};
+	static const char *const romans[][2] = {
+		{"Ⅰ", "ⅰ"}, {"Ⅱ", "ⅱ"}, {"Ⅲ", "ⅲ"}, {"Ⅳ", "ⅳ"}, {"Ⅴ", "ⅴ"}, {"Ⅵ", "ⅵ"},
+		{"Ⅶ", "ⅶ"}, {"Ⅷ", "ⅷ"}, {"Ⅸ", "ⅸ"}, {"Ⅹ", "ⅹ"}, {"Ⅺ", "ⅺ"}, {"Ⅻ", "ⅻ"},
+	};
+	static const char *const circled[] = {
+		"⓪", "①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩", "⑪", "⑫",
+		"⑬", "⑭", "⑮", "⑯", "⑰", "⑱", "⑲", "⑳", "㉑", "㉒", "㉓", "㉔", "㉕",
+		"㉖", "㉗", "㉘", "㉙", "㉚", "㉛", "㉜", "㉝", "㉞", "㉟", "㊱", "㊲", "㊳",
+		"㊴", "㊵", "㊶", "㊷", "㊸", "㊹", "㊺", "㊻", "㊼", "㊽", "㊾", "㊿",
+	};
+	if (value >= 1 && value <= sizeof(romans) / sizeof(romans[0])) {
+		texts_add(forms, "%s", romans[value - 1][0]);
+		texts_add(forms, "%s", romans[value - 1][1]);
+	}
+	if (value < sizeof(circled) / sizeof(circled[0])) {
+		texts_add(forms, "%s", circled[value]);
+	}
+	if (value < 10) {
+		texts_add(forms, "%s", superscripts[value]);
+		texts_add(forms, "%s", subscripts[value]);
+	}
+}
+
+/* Adds each digit in kanji, e.g. "二〇二六". */
+static void
+add_kanji_digits(struct texts *forms, const char *arabic)
+{
+	char text[TEXT_SIZE] = "";
+	for (const char *p = arabic; *p; p++) {
+		str_append(text, sizeof(text), *p == '0' ? "〇" : plain_style.digits[*p - '0']);
+	}
+	texts_add(forms, "%s", text);
+}
+
+void
+number_forms(struct texts *forms, const char *arabic)
+{
+	forms->num = 0;
+	size_t len = strlen(arabic);
+	if (len > FORMS_MAX_DIGITS) {
+		return;
+	}
+	add_kanji_digits(forms, arabic);
+	if (arabic[0] == '0' && len > 1) {
+		/* More like a code than a number */
+		return;
+	}
+
+	uint64_t value = strtoull(arabic, NULL, 10);
+	if (value >= 1000) {
+		add_separated(forms, arabic);
+	}
+	if (value >= 10000) {
+		add_digits_with_units(forms, value);
+	}
+	if (value == 0) {
+		texts_add(forms, "零");
+	} else {
+		add_kanji(forms, value, &plain_style);
+		add_kanji(forms, value, &formal_style);
+	}
+	add_characters(forms, value);
+}
+
+void
+number_radixes(struct texts *forms, const char *arabic)
+{
+	if (strlen(arabic) > FORMS_MAX_DIGITS || arabic[0] == '0') {
+		return;
+	}
+	uint64_t value = strtoull(arabic, NULL, 10);
+	if (value > 9) {
+		texts_add(forms, "0x%" PRIx64, value);
+	}
+	if (value > 7) {
+		texts_add(forms, "0%" PRIo64, value);
+	}
+	if (value > 1) {
+		char binary[65];
+		char *p = binary + sizeof(binary) - 1;
+		*p = '\0';
+		for (uint64_t rest = value; rest > 0; rest /= 2) {
+			*--p = '0' + rest % 2;
+		}
+		texts_add(forms, "0b%s", p);
+	}
 }

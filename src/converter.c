@@ -31,6 +31,11 @@
 #define PROMOTED_SYMBOLS 6
 #define PROMOTED_EMOJI 3
 
+/* Other forms of a number read in kana are offered this many candidates after its digits */
+#define NUMBER_FORMS_DISTANCE 3
+/* Longer ones are not, e.g. "一千万" */
+#define SPOKEN_NUMBER_MAX_DIGITS 6
+
 /* Number of the top candidates of each segment searched for collocations */
 #define COLLOCATION_CANDIDATES 12
 
@@ -53,6 +58,13 @@ struct partial_path {
 	int cost;            /* from the end of the node */
 	int structure_cost;
 	int total;           /* cost of the best whole path including this */
+};
+
+/* Forms of a number read in kana, to be offered once there are enough candidates */
+struct pending_forms {
+	struct texts forms;
+	char rest[1024];  /* of the text after the number */
+	int position;
 };
 
 struct path_search {
@@ -351,14 +363,42 @@ append_surface(char *dst, size_t size, const struct node *node, const struct inp
 	}
 }
 
+/* Whether only the room for candidates added by the caller is left */
+static bool
+is_full(const struct segment *seg)
+{
+	return seg->num_candidates >= CANDIDATES_MAX - CANDIDATES_RESERVED
+		|| seg->pool_used >= CANDIDATE_POOL_SIZE - CANDIDATE_POOL_RESERVED;
+}
+
+/* Adds each text followed by suffix. */
+static void
+add_texts(struct segment *seg, const struct texts *texts, const char *suffix, bool is_date)
+{
+	for (int i = 0; i < texts->num && !is_full(seg); i++) {
+		add_candidate(seg, texts->texts[i], suffix, is_date);
+	}
+}
+
+/* Adds an arabic number in halfwidth and fullwidth, followed by suffix. */
+static void
+add_digits(struct segment *seg, const char *arabic, const char *suffix)
+{
+	char fullwidth[READING_MAX * 3 + 1];
+	to_fullwidth(fullwidth, sizeof(fullwidth), arabic);
+	add_candidate(seg, arabic, suffix, false);
+	add_candidate(seg, fullwidth, suffix, false);
+}
+
 /*
  * Adds text, followed by its forms in digits if it starts with the number at
  * the beginning of the segment's reading, e.g. "23人" for "二十三人". A number
  * in one kanji must be the whole content word, or "一緒" would become "1緒".
+ * Other forms of the first number found are left in pending.
  */
 static void
 add_word_candidate(struct segment *seg, const struct input *input, int content_end,
-		const char *text)
+		const char *text, struct pending_forms *pending)
 {
 	segment_add_candidate(seg, text);
 	for (int end = seg->end; end > seg->begin; end--) {
@@ -368,21 +408,16 @@ add_word_candidate(struct segment *seg, const struct input *input, int content_e
 				&& (number.is_long || end == content_end)
 				&& !strncmp(text, number.kanji, strlen(number.kanji))) {
 			const char *rest = text + strlen(number.kanji);
-			char fullwidth[sizeof(number.arabic) * 3];
-			to_fullwidth(fullwidth, sizeof(fullwidth), number.arabic);
-			add_candidate(seg, number.arabic, rest, false);
-			add_candidate(seg, fullwidth, rest, false);
+			add_digits(seg, number.arabic, rest);
+			if (pending->forms.num == 0
+					&& strlen(number.arabic) <= SPOKEN_NUMBER_MAX_DIGITS) {
+				number_forms(&pending->forms, number.arabic);
+				strcpy(pending->rest, rest);
+				pending->position = seg->num_candidates + NUMBER_FORMS_DISTANCE;
+			}
 			return;
 		}
 	}
-}
-
-/* Whether only the room for candidates added by the caller is left */
-static bool
-is_full(const struct segment *seg)
-{
-	return seg->num_candidates >= CANDIDATES_MAX - CANDIDATES_RESERVED
-		|| seg->pool_used >= CANDIDATE_POOL_SIZE - CANDIDATE_POOL_RESERVED;
 }
 
 /* Finds the symbols etc. for a NUL-terminated reading. */
@@ -444,10 +479,37 @@ add_symbols(struct segment *seg, const struct dict_table *table, const char *rea
 }
 
 /*
+ * Adds the forms of the number at the beginning of the best path of a segment if
+ * it is typed in digits, unless there are more digits after it, as in "3.14".
+ * Other radixes are only offered when nothing else is converted.
+ */
+static void
+add_typed_number(struct segment *seg, const struct input *input, const struct node *nodes,
+		int num_nodes, const char *suffix)
+{
+	for (int i = 0; i < num_nodes; i++) {
+		if ((nodes[i].type == NODE_DIGITS) != (i == 0)) {
+			return;
+		}
+	}
+	char digits[READING_MAX * 4 + 1] = "", arabic[READING_MAX * 4 + 1];
+	append_surface(digits, sizeof(digits), &nodes[0], input);
+	to_halfwidth(arabic, sizeof(arabic), digits);
+	add_digits(seg, arabic, suffix);
+
+	struct texts forms;
+	number_forms(&forms, arabic);
+	if (nodes[0].begin == 0 && input->reading[input->offsets[nodes[0].end]] == '\0') {
+		number_radixes(&forms, arabic);
+	}
+	add_texts(seg, &forms, suffix, false);
+}
+
+/*
  * Fills the candidates of a segment whose best path is nodes[0..num_nodes).
  * Candidates are the addresses if the reading is a postcode, the best path,
  * other paths ranked by the costs in this context, the best path with its first
- * word replaced with dates, and symbols, emoji and single kanji for the whole
+ * word replaced with dates or forms of a number, and symbols, emoji and single kanji for the whole
  * segment.
  */
 static void
@@ -477,7 +539,9 @@ fill_candidates(struct segment *seg, const struct input *input, const struct nod
 	memcpy(seg_reading, input->reading + input->offsets[seg->begin],
 		input_size(input, seg->begin, seg->end));
 	add_addresses(seg, &dict->tables[DICT_ADDRESS], seg_reading);
-	add_word_candidate(seg, input, nodes[0].end, text);
+	struct pending_forms pending = {0};
+	add_word_candidate(seg, input, nodes[0].end, text, &pending);
+	add_typed_number(seg, input, nodes, num_nodes, suffix);
 
 	const struct dict_table *symbols = &dict->tables[DICT_SYMBOL];
 	const struct dict_table *emoji = &dict->tables[DICT_EMOJI];
@@ -487,7 +551,7 @@ fill_candidates(struct segment *seg, const struct input *input, const struct nod
 	 */
 	struct range found_emoji = find_symbols(emoji, seg_reading);
 	int max_position = found_emoji.begin < found_emoji.end ? EMOJI_POSITION : CANDIDATES_MAX;
-	struct date_texts dates;
+	struct texts dates;
 	date_find(&dates, seg_reading, input_size(input, seg->begin, nodes[0].end));
 
 	struct lattice lattice;
@@ -496,7 +560,7 @@ fill_candidates(struct segment *seg, const struct input *input, const struct nod
 	int found[MAX_EXTENSIONS];
 	int num_found = find_paths(&search, &lattice, nodes, num_nodes, next_lid, found);
 
-	bool added_dates = false, added_symbols = false;
+	bool added_dates = false, added_forms = false, added_symbols = false;
 	for (int i = 0; i <= num_found && !is_full(seg); i++) {
 		bool is_last = i == num_found;
 		text[0] = '\0';
@@ -504,10 +568,13 @@ fill_candidates(struct segment *seg, const struct input *input, const struct nod
 			append_surface(text, sizeof(text), &lattice.nodes[search.paths[p].node], input);
 		}
 		if (!added_dates && (is_last || seg->num_candidates >= DATE_POSITION)) {
-			for (int k = 0; k < dates.num; k++) {
-				add_candidate(seg, dates.texts[k], suffix, true);
-			}
+			add_texts(seg, &dates, suffix, true);
 			added_dates = true;
+		}
+		if (!added_forms && pending.forms.num > 0
+				&& (is_last || seg->num_candidates >= pending.position)) {
+			add_texts(seg, &pending.forms, pending.rest, false);
+			added_forms = true;
 		}
 		if (!added_symbols && (is_last || seg->num_candidates >= max_position
 				|| (seg->num_candidates >= SYMBOL_POSITION
@@ -518,7 +585,7 @@ fill_candidates(struct segment *seg, const struct input *input, const struct nod
 		}
 		if (!is_last) {
 			int content_end = lattice.nodes[search.paths[found[i]].node].end;
-			add_word_candidate(seg, input, content_end, text);
+			add_word_candidate(seg, input, content_end, text, &pending);
 		}
 	}
 	add_symbols(seg, symbols, seg_reading, CANDIDATES_MAX);

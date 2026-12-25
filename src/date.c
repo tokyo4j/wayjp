@@ -1,6 +1,3 @@
-#include <assert.h>
-#include <stdarg.h>
-#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include "date.h"
@@ -54,42 +51,31 @@ static const struct date_word date_words[] = {
 	{"にちじ", DATE_DAY_AND_TIME, 0}, {"なう", DATE_DAY_AND_TIME, 0},
 };
 
-__attribute__((format(printf, 2, 3)))
 static void
-add_text(struct date_texts *dates, const char *format, ...)
-{
-	assert(dates->num < DATE_TEXTS_MAX);
-	va_list args;
-	va_start(args, format);
-	vsnprintf(dates->texts[dates->num++], sizeof(dates->texts[0]), format, args);
-	va_end(args);
-}
-
-static void
-add_day(struct date_texts *dates, const struct tm *tm)
+add_day(struct texts *dates, const struct tm *tm)
 {
 	static const char *const weekdays[] = {"日", "月", "火", "水", "木", "金", "土"};
 	int year = tm->tm_year + 1900, month = tm->tm_mon + 1, day = tm->tm_mday;
-	add_text(dates, "%d/%02d/%02d", year, month, day);
-	add_text(dates, "%d-%02d-%02d", year, month, day);
-	add_text(dates, "%d年%d月%d日", year, month, day);
-	add_text(dates, "令和%d年%d月%d日", year - REIWA_OFFSET, month, day);
-	add_text(dates, "%s曜日", weekdays[tm->tm_wday]);
+	texts_add(dates, "%d/%02d/%02d", year, month, day);
+	texts_add(dates, "%d-%02d-%02d", year, month, day);
+	texts_add(dates, "%d年%d月%d日", year, month, day);
+	texts_add(dates, "令和%d年%d月%d日", year - REIWA_OFFSET, month, day);
+	texts_add(dates, "%s曜日", weekdays[tm->tm_wday]);
 }
 
 static void
-add_time(struct date_texts *dates, const struct tm *tm)
+add_time(struct texts *dates, const struct tm *tm)
 {
 	int hour = tm->tm_hour, minute = tm->tm_min;
 	const char *half_day = hour < 12 ? "午前" : "午後";
-	add_text(dates, "%d:%02d", hour, minute);
-	add_text(dates, "%d時%02d分", hour, minute);
+	texts_add(dates, "%d:%02d", hour, minute);
+	texts_add(dates, "%d時%02d分", hour, minute);
 	if (minute == 30) {
-		add_text(dates, "%d時半", hour);
+		texts_add(dates, "%d時半", hour);
 	}
-	add_text(dates, "%s%d時%d分", half_day, hour % 12, minute);
+	texts_add(dates, "%s%d時%d分", half_day, hour % 12, minute);
 	if (minute == 30) {
-		add_text(dates, "%s%d時半", half_day, hour % 12);
+		texts_add(dates, "%s%d時半", half_day, hour % 12);
 	}
 }
 
@@ -104,7 +90,7 @@ move_day(struct tm *tm, int days)
 }
 
 void
-date_find(struct date_texts *dates, const char *reading, size_t len)
+date_find(struct texts *dates, const char *reading, size_t len)
 {
 	dates->num = 0;
 	const struct date_word *word = NULL;
@@ -124,15 +110,15 @@ date_find(struct date_texts *dates, const char *reading, size_t len)
 	switch (word->type) {
 	case DATE_YEAR: {
 		int year = tm.tm_year + 1900 + word->value;
-		add_text(dates, "%d", year);
-		add_text(dates, "%d年", year);
-		add_text(dates, "令和%d年", year - REIWA_OFFSET);
+		texts_add(dates, "%d", year);
+		texts_add(dates, "%d年", year);
+		texts_add(dates, "令和%d年", year - REIWA_OFFSET);
 		break;
 	}
 	case DATE_MONTH: {
 		int month = (tm.tm_mon + word->value + 12) % 12 + 1;
-		add_text(dates, "%d", month);
-		add_text(dates, "%d月", month);
+		texts_add(dates, "%d", month);
+		texts_add(dates, "%d月", month);
 		break;
 	}
 	case DATE_DAY:
@@ -148,7 +134,7 @@ date_find(struct date_texts *dates, const char *reading, size_t len)
 		add_time(dates, &tm);
 		break;
 	case DATE_DAY_AND_TIME:
-		add_text(dates, "%d/%02d/%02d %d:%02d", tm.tm_year + 1900, tm.tm_mon + 1,
+		texts_add(dates, "%d/%02d/%02d %d:%02d", tm.tm_year + 1900, tm.tm_mon + 1,
 			tm.tm_mday, tm.tm_hour, tm.tm_min);
 		break;
 	}

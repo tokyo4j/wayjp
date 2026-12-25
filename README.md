@@ -31,6 +31,8 @@ For example:
 | --- | --- |
 | `nijuusan` | 二十三, 23 |
 | `123en` | １２３円 |
+| `3` | ３, 三, Ⅲ, ③ |
+| `12345` | １２３４５, 12,345, 1万2345, 0x3039 |
 | `kyou` | 今日, and today's date in several formats |
 | `yajirusi` | 矢印, →, ← |
 | `arigatou` | ありがとう, 🙏 |
